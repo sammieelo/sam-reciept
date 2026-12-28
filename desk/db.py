@@ -248,6 +248,7 @@ def get_settings(con):
     old = [saved.pop(k, "") for k in ("bank_name", "account_number", "account_name")]  # one account, before there was a list
     if "accounts" not in saved and old[1]:
         saved["accounts"] = [{"bank": old[0], "number": old[1], "name": old[2] or saved.get("business_name", "")}]
+    saved["accounts"] = [{"active": True, **a} for a in saved.get("accounts", [])]
     return {**DEFAULT_SETTINGS, **saved}
 
 

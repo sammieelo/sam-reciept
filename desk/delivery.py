@@ -68,13 +68,13 @@ def queue(con, kind, doc_id, target, payload):
 
 
 def queue_owner_alert(con, doc, event, actor, actor_code, reason=""):
-    from .documents import NEW_ACCOUNT, NOUN, account_line, unlisted, headline_amount, share_url
+    from .documents import NOUN, account_line, headline_amount, share_url
     from .money import fmt, plain
     settings = get_settings(con)
     snap = json.loads(doc["snapshot"])
     amount = fmt(headline_amount(doc), doc["currency"])
     named = devices.summary(snap)
-    flag = ". ".join(v for v in (snap.get("flag", ""), NEW_ACCOUNT if unlisted(con, snap) else "") if v) if event == "issued" else ""
+    flag = snap.get("flag", "") if event == "issued" else ""
     body = {
         "event": f"{doc['type']}.{event}",
         "text": f"{NOUN[doc['type']]} {doc['number']} {event} by {actor} ({actor_code}) for {doc['customer_name']}, {amount}"

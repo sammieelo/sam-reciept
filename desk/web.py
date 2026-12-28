@@ -288,6 +288,7 @@ def form(ctx):
                              "GROUP BY lower(customer_name)) ORDER BY id DESC LIMIT 300").fetchall()
         today = documents.today(con)
         symbol, places = CURRENCIES[s["currency"]]
+        s["accounts"] = [a for a in s["accounts"] if a["active"]]
         return {**{k: s[k] for k in ("currency", "tax_rate", "tax_label", "business_name", "address", "logo",
                                      "accounts", "require_signature",
                                      "warranty_new_months", "warranty_used_days")}, "warranty": devices.terms(s), "stock": stock.available(con, s["currency"]),
@@ -644,18 +645,6 @@ def validate_settings(con, data):
     for key, limit in MULTILINE.items():
         if key in data:
             s[key] = clean(data[key], key.replace("_", " ").capitalize(), limit, multiline=True)
-    if "accounts" in data:
-        rows = data["accounts"] if isinstance(data["accounts"], list) else []
-        accounts = []
-        currency = data.get("currency", s["currency"])
-        for row in rows[:20]:
-            account = documents.parse_account(row, currency)
-            if not account:
-                continue
-            if account["number"] in [a["number"] for a in accounts]:
-                raise Problem(f"Account {account['number']} is on the list twice.")
-            accounts.append(account)
-        s["accounts"] = accounts
     for key, label in (("email", "Business email"), ("owner_email", "Owner email")):
         if key in data:
             s[key] = clean_email(data[key], label)
@@ -706,6 +695,50 @@ def validate_settings(con, data):
     return s
 
 
+@route("/api/accounts", role="owner")
+def list_accounts(ctx):
+    with db.reading() as con:
+        return {"accounts": db.get_settings(con)["accounts"]}
+
+
+def save_accounts(con, settings, ctx, action, account):
+    con.execute("UPDATE settings SET body = ?", (json.dumps(settings),))
+    db.audit(con, ctx.user, action, {"account": documents.account_line(account)}, ip=ctx.ip)
+
+
+@route("/api/accounts", "POST", "owner")
+def add_account(ctx):
+    with db.writing() as con:
+        s = db.get_settings(con)
+        account = documents.parse_account(ctx.data, s["currency"])
+        if not account:
+            raise Problem("Enter the bank name, account number and name of account.")
+        if any(a["number"] == account["number"] for a in s["accounts"]):
+            raise Problem(f"Account {account['number']} is already on the list.")
+        if len(s["accounts"]) >= 20:
+            raise Problem("You can keep up to 20 accounts. Remove one first.")
+        s["accounts"].append({**account, "active": True})
+        save_accounts(con, s, ctx, "Bank account added and switched on", account)
+    return {}
+
+
+@route("/api/accounts/{number}", "POST", "owner")
+def change_account(ctx):
+    with db.writing() as con:
+        s = db.get_settings(con)
+        account = next((a for a in s["accounts"] if a["number"] == ctx.path["number"]), None)
+        if not account:
+            raise Problem("That account is not on the list any more.", 404)
+        if ctx.data.get("remove"):
+            s["accounts"].remove(account)
+            action = "Bank account removed"
+        else:
+            account["active"] = bool(ctx.data.get("active"))
+            action = "Bank account switched on" if account["active"] else "Bank account switched off"
+        save_accounts(con, s, ctx, action, account)
+    return {}
+
+
 @route("/api/settings", role="owner")
 def read_settings(ctx):
     with db.reading() as con:
@@ -721,8 +754,6 @@ def save_settings(ctx):
         before = db.get_settings(con)
         after = validate_settings(con, ctx.data)
         changed = {k: {"from": before[k], "to": after[k]} for k in after if after[k] != before[k]}
-        if "accounts" in changed:
-            changed["accounts"] = {k: "; ".join(documents.account_line(a) for a in v) or "none" for k, v in changed["accounts"].items()}
         for k in ("logo", "webhook_url"):
             if k in changed:
                 changed[k] = "changed"

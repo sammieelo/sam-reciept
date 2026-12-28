@@ -200,7 +200,7 @@ def build(con, data, user, preview=False):
         else:
             due = local.date() + timedelta(days=settings["due_days"])
 
-    account = _account(settings, kind, method, data.get("account"), currency)
+    account = _account(settings, kind, method, str(data.get("account") or ""))
     has_device = any("device" in i for i in items)
     signature = devices.parse_signature(data.get("signature"), Problem)
     if kind == "receipt" and has_device and settings["require_signature"] and not signature and not preview:
@@ -221,9 +221,6 @@ def build(con, data, user, preview=False):
     return snap, parent, signature
 
 
-NEW_ACCOUNT = "Bank account is not on your saved list"
-
-
 def parse_account(row, currency):
     """Bank, account number and account name, or None when all three are empty."""
     row = row if isinstance(row, dict) else {}
@@ -238,20 +235,21 @@ def parse_account(row, currency):
     return {"bank": bank, "number": number, "name": name}
 
 
-def _account(settings, kind, method, raw, currency):
-    """The bank details printed under Payment details. Staff type them in, or pick one the owner saved."""
+def _account(settings, kind, method, number):
+    """The bank details printed under Payment details. Staff pick from the accounts the owner has switched on."""
     if method == "Cash":
         return None
-    account = parse_account(raw, currency)
-    if not account and (kind == "invoice" or method == "Bank transfer"):
-        raise Problem("Enter the payment details: bank name, account number and name of account.")
-    return account
-
-
-def unlisted(con, snap):
-    """True when the owner keeps a list of accounts and this sale used a different one."""
-    saved = get_settings(con)["accounts"]
-    return bool(snap.get("account") and saved and snap["account"]["number"] not in [a["number"] for a in saved])
+    usable = [a for a in settings["accounts"] if a["active"]]
+    if number:
+        account = next((a for a in usable if a["number"] == number), None)
+        if not account:
+            raise Problem("The owner has switched that account off. Choose another one.")
+        return {k: account[k] for k in ("bank", "number", "name")}
+    if method == "Bank transfer" and not usable:
+        raise Problem("No bank account is switched on. Ask the owner to switch one on under Accounts.")
+    if usable and (kind == "invoice" or method == "Bank transfer"):
+        raise Problem("Choose the account the customer pays into.")
+    return None
 
 
 def _receipt_devices(con, items, parent, data, settings, today):
@@ -337,7 +335,7 @@ def _commit(con, snap, parent, user, request_id, ip, signature=None):
         **({"devices": named} if named else {}), **({"warning": snap["flag"]} if snap.get("flag") else {}),
         **({"signed": "customer signature captured"} if snap.get("signature") else {}),
         "customer": doc["customer_name"], "amount": fmt(headline_amount(doc), doc["currency"]),
-        "issuance_code": code, "record": row["hash"], **({"account_check": NEW_ACCOUNT} if unlisted(con, snap) else {}), **({"paid_into": account_line(snap["account"])} if snap.get("account") else {}), **({"reason": snap["reason"]} if snap["reason"] else {})},
+        "issuance_code": code, "record": row["hash"], **({"paid_into": account_line(snap["account"])} if snap.get("account") else {}), **({"reason": snap["reason"]} if snap["reason"] else {})},
         doc["number"], ip)
     delivery.queue_owner_alert(con, doc, "issued", user["name"], user["issuer_code"], snap["reason"])
     return doc

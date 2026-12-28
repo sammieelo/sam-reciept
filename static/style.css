@@ -171,6 +171,16 @@ summary { cursor: pointer; color: var(--deep); font-weight: 600; font-size: 14px
 .settings .preview { position: sticky; top: 20px; display: grid; gap: 12px; }
 .savebar { position: sticky; bottom: 12px; padding: 12px 16px; box-shadow: 0 8px 24px #16293a26; }
 
+/* Bank accounts */
+.bank { display: flex; justify-content: space-between; align-items: center; gap: 14px 24px; flex-wrap: wrap; border-left: 4px solid var(--green); }
+.bank.off { border-left-color: var(--line); } .bank.off h2, .bank.off .digits { color: var(--soft); }
+.bank h2 { margin: 0; }
+.digits { font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.switch { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; color: var(--ink); font-weight: 600; font-size: 15px; }
+.switch input { appearance: none; width: 50px; height: 28px; border-radius: 14px; background: var(--edge); position: relative; border: 0; padding: 0; cursor: pointer; }
+.switch input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; }
+.switch input:checked { background: var(--green); } .switch input:checked::after { left: 25px; }
+
 /* Stock and scanning */
 .scanrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
 .scan { height: 46px; }

@@ -155,14 +155,14 @@ function showCode(title, code, note, after) {
 // ---------------------------------------------------------------- shell and routing
 const pages = [
   ["overview", "Overview", overviewPage, true], ["issue", "Issue", issuePage], ["register", "Register", registerPage],
-  ["devices", "Devices", devicesPage], ["stock", "Stock", stockPage], ["staff", "Staff", staffPage, true],
+  ["devices", "Devices", devicesPage], ["stock", "Stock", stockPage], ["accounts", "Accounts", accountsPage, true], ["staff", "Staff", staffPage, true],
   ["audit", "Audit log", auditPage, true], ["settings", "Settings", settingsPage, true],
 ];
 const paths = {
   overview: "M4 20V11M10 20V4M16 20v-6M21 20H3", issue: "M12 5v14M5 12h14", register: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   devices: "M8 2h8a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM11 18.5h2", staff: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-4 2.5-6 6-6s6 2 6 6M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 .8 3 2.7 3 5.5",
   audit: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
-  stock: "M3 8l9-5 9 5v9l-9 5-9-5zM3 8l9 5 9-5M12 13v9", more: "M5 12h.01M12 12h.01M19 12h.01", bell: "M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8M10 20.5a2.2 2.2 0 0 0 4 0",
+  stock: "M3 8l9-5 9 5v9l-9 5-9-5zM3 8l9 5 9-5M12 13v9", accounts: "M3 9l9-5 9 5zM5 9v8M10 9v8M14 9v8M19 9v8M3 20h18", more: "M5 12h.01M12 12h.01M19 12h.01", bell: "M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8M10 20.5a2.2 2.2 0 0 0 4 0",
 };
 const icon = (id) => html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[id]}"/></svg>`;
 
@@ -206,7 +206,7 @@ async function route() {
   const [, name = "", arg] = location.hash.split("/");
   $(".panel")?.remove();
   if (dialog.open) dialog.close();
-  leaving = null; view.onclick = null;
+  leaving = null; view.onclick = view.onchange = null;
   const page = name === "doc" ? ["register", "", documentPage] : pages.find((p) => p[0] === name && (!p[3] || me.role === "owner"));
   if (!page) { location.replace("#/" + (me.role === "owner" && !name ? "overview" : "issue")); return; }
   drawBar(page[0]);
@@ -427,10 +427,8 @@ async function issuePage(arg, current) {
           <label>Payment reference (optional) <input name="reference" maxlength="60"></label></div>
         <div class="stack" data-for="invoice" hidden><label>Due date <input name="due_date" type="date" value="${f.due}" min="${f.today}"></label>
 </div>
-        <fieldset id="into" class="stack"><h3 style="font-size:15px">Payment details</h3>
-          ${f.accounts.length > 0 && html`<label>Fill from a saved account <select id="saved"><option value="">Type them in</option>${f.accounts.map((a) => html`<option value="${a.number}">${a.bank}, ${a.number}, ${a.name}</option>`)}</select></label>`}
-          <div class="two"><label>Bank name <input name="a_bank" maxlength="60" autocomplete="off"></label><label>Account number <input name="a_number" inputmode="numeric" maxlength="20" autocomplete="off"></label></div>
-          <label>Name of account <input name="a_name" maxlength="80" autocomplete="off"></label></fieldset>
+        <label id="into">Payment details: account the customer pays into <select name="account"></select></label>
+        <p class="warn" id="noaccount" hidden>No bank account is switched on. ${me.role === "owner" ? html`Add or switch one on under <a href="#/accounts">Accounts</a>.` : "Ask the owner to switch one on."}</p>
         <label>Note on the document (optional) <input name="note" maxlength="300"></label></div></section>
       <section class="card pad" id="sign"><div class="title"><h2>Customer signature</h2><button type="button" class="quiet" id="clear">Clear</button></div>
         <div class="terms">${f.warranty.map(([head, text]) => html`<p>${head && html`<b>${head}</b>`}${text}</p>`)}</div>
@@ -468,7 +466,9 @@ async function issuePage(arg, current) {
       render($(".hint", card), imei.length >= 15 && !imeiOk(imei) ? html`<span class="bad">This IMEI is not valid. Dial *#06# and compare every digit.</span>`
         : tier && bought ? html`Warranty valid to <b>${warrantyEnd(bought, tier, f)}</b>` : "Choose brand-new or used to set the warranty.");
     });
-    $("#into").hidden = type === "receipt" && form.method.value === "Cash";
+    const cash = type === "receipt" && form.method.value === "Cash";
+    $("#into").hidden = cash || !f.accounts.length;
+    $("#noaccount").hidden = cash || f.accounts.length > 0;
     let list;
     const got = form.amount_paid.value.trim();
     if (invoice) {
@@ -489,7 +489,7 @@ async function issuePage(arg, current) {
   }
   function payload() {
     const v = form.elements, base = { type: kind(), request_id: requestId, note: v.note.value,
-      account: $("#into").hidden ? null : { bank: v.a_bank.value, number: v.a_number.value, name: v.a_name.value },
+      account: $("#into").hidden ? "" : v.account.value,
       email_customer: !!v.email_customer?.checked, signature: pad.signed() ? pad.data() : "" };
     if (base.type === "receipt") Object.assign(base, { method: v.method.value, reference: v.reference.value, amount_paid: v.amount_paid.value });
     else base.due_date = v.due_date.value;
@@ -545,11 +545,10 @@ async function issuePage(arg, current) {
       e.target.closest(".item").remove(); changed();
     });
   }
-  if ($("#saved")) $("#saved").addEventListener("change", (e) => {
-    const a = f.accounts.find((x) => x.number === e.target.value) || { bank: "", number: "", name: "" };
-    for (const k of ["bank", "number", "name"]) form.elements["a_" + k].value = a[k];
-    changed();
-  });
+  function fillAccounts() {
+    render(form.account, html`${f.accounts.length !== 1 && html`<option value="">Choose the account</option>`}${f.accounts.map((a) => html`<option value="${a.number}">${a.bank}, ${a.number}, ${a.name}</option>`)}`);
+  }
+  fillAccounts();
   leaving = () => dirty;
   refresh();
 
@@ -561,7 +560,12 @@ async function issuePage(arg, current) {
   };
   onSubmit(form, async () => {
     const data = payload(), hasDevice = invoice ? invoice.devices_full.length > 0 : data.items.some((i) => i.device);
-    await api("documents/preview", data, true); // catches mistakes before asking for confirmation
+    try { await api("documents/preview", data, true); } // catches mistakes before asking for confirmation
+    catch (err) {
+      const fresh = await api("form").catch(() => null); // the owner may have switched accounts while this form was open
+      if (fresh && JSON.stringify(fresh.accounts) !== JSON.stringify(f.accounts)) { f.accounts = fresh.accounts; fillAccounts(); refresh(); }
+      throw err;
+    }
     if (data.type === "receipt" && hasDevice && f.require_signature && !data.signature) {
       showError($("#sign"), new Error("The customer needs to sign here before you can issue this receipt."));
       $(".signbox", form).scrollIntoView({ block: "center" });
@@ -858,6 +862,35 @@ async function overviewPage(arg, current) {
   chart.addEventListener("pointerleave", () => $(".tip", chart)?.remove()); chart.addEventListener("focusout", () => $(".tip", chart)?.remove());
 }
 
+// ---------------------------------------------------------------- bank accounts
+async function accountsPage(arg, current) {
+  const { accounts } = await api("accounts");
+  if (!current()) return;
+  const again = () => { if (current()) accountsPage(arg, current); }, on = accounts.filter((a) => a.active).length;
+  render(view, html`<div class="head"><h1>Accounts</h1><button class="primary" id="new">Add an account</button></div><div class="cards">
+    <p class="${accounts.length && !on ? "warn" : "notice"}">${!accounts.length ? "Add the bank accounts your customers pay into. Staff can only pick from the ones you switch on."
+      : on ? `Staff can pick from ${on === 1 ? "1 account" : on + " accounts"} now. Switch off any you do not want used today.` : "Every account is off, so staff cannot issue a transfer receipt. Switch one on."}</p>
+    ${accounts.map((a) => html`<section class="card pad bank ${!a.active && "off"}"><div><h2>${a.bank}</h2><p class="digits">${a.number}</p><p class="soft">${a.name}</p></div>
+      <div class="actions"><label class="switch"><input type="checkbox" role="switch" data-on="${a.number}" ${a.active && "checked"}><span>${a.active ? "In use" : "Off"}</span></label><button class="quiet" data-drop="${a.number}">Remove</button></div></section>`)}</div>`);
+  $("#new").onclick = () => {
+    openDialog(html`<h2>Add an account</h2><form class="stack"><label>Bank name <input name="bank" maxlength="60" autocomplete="off" required></label><label>Account number <input name="number" inputmode="numeric" maxlength="20" autocomplete="off" required></label>
+      <label>Name of account <input name="name" maxlength="80" autocomplete="off" required></label><div class="actions"><button class="primary">Add account</button><button type="button" data-close>Cancel</button></div></form>`);
+    onSubmit($("form", dialog), async (data) => { await api("accounts", data); dialog.close(); toast(`${data.bank} added and switched on`); again(); });
+  };
+  view.onchange = async (e) => {
+    const number = e.target.dataset.on;
+    if (!number) return;
+    try { await api("accounts/" + number, { active: e.target.checked }); toast(e.target.checked ? "Staff can use this account now" : "Staff can no longer use this account"); } catch (err) { toast(err.message); }
+    again();
+  };
+  view.onclick = (e) => {
+    const a = accounts.find((x) => x.number === e.target.dataset.drop);
+    if (!a) return;
+    openDialog(html`<h2>Remove ${a.bank} ${a.number}?</h2><p>Receipts that already show it stay as they are.</p><form class="stack"><div class="actions"><button class="danger solid">Remove account</button><button type="button" data-close>Keep it</button></div></form>`);
+    onSubmit($("form", dialog), async () => { await api("accounts/" + a.number, { remove: true }); dialog.close(); toast("Account removed"); again(); });
+  };
+}
+
 // ---------------------------------------------------------------- staff
 async function staffPage(arg, current) {
   const { staff, next_code } = await api("staff");
@@ -953,8 +986,6 @@ async function settingsPage(arg, current) {
       ${tick("require_signature", "A customer signature is required on every device receipt")}</div>
     <div class="group card"><h2>Money</h2><div class="two"><label>Currency <select name="currency">${options(data.currencies, s.currency)}</select></label><label>Timezone <select name="timezone">${options(data.timezones, s.timezone)}</select></label></div>
       <div class="two">${field("tax_label", "Tax name", html`maxlength="12"`)}${field("tax_rate", "Tax rate, %", html`inputmode="decimal"`)}</div></div>
-    <div class="group card"><h2>Saved bank accounts (optional)</h2><p class="soft">Staff type the bank details on each sale. If you save your accounts here, they can fill them in with one tap, and your alert warns you when a sale used an account that is not on this list.</p>
-      <div id="accounts" class="stack"></div><p><button type="button" id="addAccount">Add an account</button></p></div>
     <div class="group card"><h2>Invoices</h2>
       ${area("payment_other", "Other ways to pay")}${area("terms", "Terms")}${field("due_days", "Days until an invoice is due", html`inputmode="numeric"`)}</div>
     <div class="group card"><h2>Numbering</h2><p class="soft">Raise these if you are continuing from an existing book. They can never go down.</p><div class="two">
@@ -972,14 +1003,9 @@ async function settingsPage(arg, current) {
   drawPush($("#push", view));
   const form = $("form", view), frame = $("iframe", view);
   let kind = "invoice", url, timer, latest = 0;
-  const accountRow = (a = {}) => html`<div class="account item"><div class="two"><label>Bank <input data-a="bank" maxlength="60" value="${a.bank}" autocomplete="off"></label><label>Account number <input data-a="number" inputmode="numeric" maxlength="40" value="${a.number}" autocomplete="off"></label></div>
-    <label style="margin-top:12px">Account name <input data-a="name" maxlength="80" value="${a.name}" autocomplete="off"></label><button type="button" class="quiet x">Remove</button></div>`;
-  render($("#accounts"), (s.accounts.length ? s.accounts : [{}]).map(accountRow));
-  $("#addAccount").onclick = () => { $("#accounts").insertAdjacentHTML("beforeend", put(accountRow())); $("input", $("#accounts").lastElementChild).focus(); };
-  $("#accounts").onclick = (e) => { if (e.target.matches(".x")) { e.target.closest(".account").remove(); draw(); } };
   const collect = () => {
     const v = Object.fromEntries(new FormData(form));
-    v.accounts = $$(".account", form).map((row) => Object.fromEntries($$("input", row).map((i) => [i.dataset.a, i.value])));
+
     for (const k of ["notify_email", "staff_can_void", "require_signature"]) v[k] = form.elements[k].checked;
     v.counters = { receipt: v.n_receipt, invoice: v.n_invoice };
     return v;
