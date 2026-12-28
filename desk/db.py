@@ -184,7 +184,7 @@ Proof of sale: The IMEI, serial number and condition recorded on the signed rece
 
 DEFAULT_SETTINGS = {
     "business_name": "Sammie Tech and Mobile Hub", "phone": "08165979759",
-    "address": "21 Arala Street, off Airport Road\nBenin City, Edo State", "email": "", "website": "", "tax_id": "", "cac_number": "3529584",
+    "address": "21 Arala Street, off Airport Road\nBenin City, Edo State", "email": "", "website": "", "tax_id": "", "cac_number": "BN 3529584",
     "bank_name": "", "account_name": "", "account_number": "", "payment_other": "",
     "currency": "NGN", "tax_rate": "0", "tax_label": "VAT", "timezone": "Africa/Lagos",
     "terms": "Payment is due within 14 days of the invoice date.", "due_days": 14,
