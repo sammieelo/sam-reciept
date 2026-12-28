@@ -414,6 +414,71 @@ class AppTest(unittest.TestCase):
         for bad in ("0", "101", "good", "84.5", "-5"):
             self.assertEqual(look({"battery": bad})[0], 400, bad)
 
+    def left(self, stock_id):
+        return self.owner.call(f"/api/stock/{stock_id}")[1]["qty"]
+
+    def shelve(self, who=None, **data):
+        status, body = (who or self.ada).call("/api/stock", data)
+        self.assertEqual(status, 200, body)
+        return body["id"]
+
+    def test_stock_devices_leave_when_sold_and_return_when_voided(self):
+        imei = new_imei()
+        entry = {"kind": "device", "model": "iPhone 12", "imei": imei, "tier": "used", "condition": "Clean", "battery": "88", "price": "300,000",
+                 "storage": "128 gb", "supplier": "Computer Village"}
+        sid = self.shelve(**entry)
+        self.assertEqual(self.ben.call("/api/stock", entry)[0], 400)  # already on the list
+        self.assertEqual(self.ben.call("/api/stock", {**entry, "imei": new_imei(), "supplier": ""})[0], 400)
+        self.shelve(self.ben, **{**entry, "imei": new_imei(), "model": "IPHONE 12"})
+        shelf = self.ben.call("/api/stock?q=village")[1]
+        self.assertEqual({(s["storage"], s["supplier"]) for s in shelf["rows"]}, {("128GB", "Computer Village")})
+        self.assertIn(["iPhone 12, 128GB", 2], shelf["models"])
+        self.assertNotIn("supplier", self.ben.call("/api/form")[1]["stock"][0])
+        self.assertIn(imei, [s["imei"] for s in self.ben.call("/api/form")[1]["stock"]])
+        inv = self.ada.call("/api/documents", phone("invoice", device={"imei": imei}))[1]
+        self.assertEqual(self.left(sid), 1)
+        pay = lambda amount: self.ada.call("/api/documents", {"type": "receipt", "request_id": str(uuid.uuid4()), "invoice_id": inv["id"], "amount_paid": amount, "signature": png()})[1]
+        first, second = pay("1000"), pay("2000")
+        self.assertEqual(self.left(sid), 0)
+        self.owner.call(f"/api/documents/{first['id']}/void", {"reason": "Wrong amount"})
+        self.assertEqual(self.left(sid), 0)
+        self.owner.call(f"/api/documents/{second['id']}/void", {"reason": "Sale cancelled"})
+        self.assertEqual(self.left(sid), 1)
+        self.assertEqual(self.ada.call(f"/api/stock?q={imei}")[1]["rows"][0]["qty"], 1)
+
+    def test_stock_accessories(self):
+        sid = self.shelve(kind="item", supplier="Main dealer", name="Type-C cable", qty="5", price="2500")
+        self.assertEqual(self.ada.call("/api/stock", {"kind": "item", "name": "type-c CABLE", "qty": "1", "price": "1"})[0], 400)
+        sell = lambda qty, name="type-c cable", **k: self.ben.call("/api/documents", sale(items=[{"description": name, "qty": qty, "price": "2500", **k}]))
+        self.assertEqual(sell("2")[0], 200)
+        self.assertEqual(sell("1", "Cable, long", stock_id=str(sid))[0], 200)
+        self.assertEqual(self.left(sid), 2)
+        before = self.owner.call("/api/settings")[1]["counters"]["receipt"]
+        for qty in ("3", "1.5"):
+            self.assertEqual(sell(qty)[0], 400)
+        self.assertEqual(self.owner.call("/api/settings")[1]["counters"]["receipt"], before)  # a refused sale uses no number
+        self.assertEqual(self.ben.call(f"/api/stock/{sid}/add", {"qty": "10"})[0], 200)
+        self.assertEqual(self.left(sid), 12)
+        for path in ("remove", "price"):
+            self.assertEqual(self.ada.call(f"/api/stock/{sid}/{path}", {"qty": "1", "reason": "Took it home", "price": "1"})[0], 403)
+        for bad in ({"qty": "1"}, {"qty": "99", "reason": "Too many"}, {"qty": "0", "reason": "None at all"}):
+            self.assertEqual(self.owner.call(f"/api/stock/{sid}/remove", bad)[0], 400)
+        self.assertEqual(self.owner.call(f"/api/stock/{sid}/remove", {"qty": "2", "reason": "Damaged"})[0], 200)
+        self.assertEqual(self.owner.call(f"/api/stock/{sid}/price", {"price": "3000"})[0], 200)
+        self.assertEqual((self.left(sid), self.owner.call(f"/api/stock/{sid}")[1]["price_label"]), (10, "₦3,000.00"))
+        self.assertNotIn("worth", self.ada.call("/api/stock")[1])
+        self.assertIn("worth", self.owner.call("/api/stock")[1])
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db().execute("UPDATE stock_moves SET change = 100")
+
+    def test_stock_cannot_be_oversold_in_parallel(self):
+        sid = self.shelve(kind="item", supplier="Main dealer", name="Last few", qty="3", price="100")
+        got = []
+        ts = [threading.Thread(target=lambda w=w: got.append(w.call("/api/documents", sale(items=[{"description": "Last few", "qty": "1", "price": "100"}]))[0])) for w in [self.ada, self.ben] * 4]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual((got.count(200), self.left(sid)), (3, 0))
+
     def test_warranty_dates(self):
         from desk.devices import warranty_until
         s = {"warranty_new_months": 1, "warranty_used_days": 14}

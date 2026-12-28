@@ -24,7 +24,7 @@ from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import config, db, delivery, devices, documents, push, security
+from . import config, db, delivery, devices, documents, push, security, stock
 from .documents import Problem, clean, clean_email
 from .money import CURRENCIES, decimal
 
@@ -290,7 +290,7 @@ def form(ctx):
         symbol, places = CURRENCIES[s["currency"]]
         return {**{k: s[k] for k in ("currency", "tax_rate", "tax_label", "business_name", "address", "logo",
                                      "bank_name", "account_name", "account_number", "require_signature",
-                                     "warranty_new_months", "warranty_used_days")}, "warranty": devices.terms(s),
+                                     "warranty_new_months", "warranty_used_days")}, "warranty": devices.terms(s), "stock": stock.available(con, s["currency"]),
                 "symbol": symbol, "places": places, "methods": documents.METHODS, "today": today.isoformat(),
                 "due": (today + timedelta(days=s["due_days"])).isoformat(), "email_ready": delivery.email_ready(),
                 "customers": [json.loads(p["snapshot"])["customer"] for p in people]}
@@ -373,6 +373,45 @@ def csv_safe(value):
 def find_devices(ctx):
     with db.reading() as con:
         return {"rows": devices.find(con, ctx.query.get("q"), documents.today(con), ctx.user, documents._day)}
+
+
+@route("/api/stock")
+def list_stock(ctx):
+    with db.reading() as con:
+        return stock.listing(con, ctx.query, ctx.user)
+
+
+@route("/api/stock", "POST")
+def register_stock(ctx):
+    with db.writing() as con:
+        return {"id": stock.add(con, ctx.data, ctx.user, ctx.ip, documents.today(con), clean, Problem, documents._day)}
+
+
+@route("/api/stock/{id:int}")
+def stock_history(ctx):
+    with db.reading() as con:
+        return stock.history(con, ctx.path["id"], ctx.user, Problem)
+
+
+@route("/api/stock/{id:int}/add", "POST")
+def restock(ctx):
+    with db.writing() as con:
+        stock.add_more(con, ctx.path["id"], ctx.data, ctx.user, ctx.ip, Problem)
+    return {}
+
+
+@route("/api/stock/{id:int}/remove", "POST", "owner")
+def remove_stock(ctx):
+    with db.writing() as con:
+        stock.remove(con, ctx.path["id"], ctx.data, ctx.user, ctx.ip, clean, Problem)
+    return {}
+
+
+@route("/api/stock/{id:int}/price", "POST", "owner")
+def price_stock(ctx):
+    with db.writing() as con:
+        stock.set_price(con, ctx.path["id"], ctx.data, ctx.user, ctx.ip, Problem)
+    return {}
 
 
 @route("/api/push", role="owner")

@@ -37,6 +37,18 @@ Do setup on the server where you will keep using the app. QR codes already print
 For a return or warranty claim, open Devices and enter the IMEI from the phone in the customer's hand. If there is no record, it is
 not the phone you sold. Staff can look up any device by its full number, but only see the customer for their own sales.
 
+## Stock
+
+- Under Stock, staff register each phone with its model, storage, IMEI, serial number, battery health, condition, supplier and price. Accessories need a quantity.
+- The page shows how many are left of each model. The date, time and staff name are recorded with every entry.
+- **Scan** reads the IMEI or serial number barcode with the camera, from the box or from the phone's *#06# screen. The camera needs the app's https address, or the computer the app runs on. A plugged-in or Bluetooth barcode scanner also works: click the field, then scan.
+- Suppliers never appear on receipts.
+- On a new receipt, choose the item from stock to fill in its details. It comes off the list when the receipt is issued.
+- An item typed by hand also comes off if its IMEI, serial number or accessory name matches. Items that were never registered can still be sold.
+- Invoices do not change the stock. The receipt does. Voiding a receipt puts the items back.
+- Staff can register and restock. Only the owner can change a price or remove an item, and removing needs a reason.
+- A returned phone does not go back by itself after a credit note. Register it again when it is ready to sell.
+
 ## Alerts and sending
 
 - **Email:** fill in the `SMTP_` lines in `.env`, restart, then use "Send a test email" in Settings.

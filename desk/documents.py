@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from . import config, delivery, devices, pdf
+from . import config, delivery, devices, pdf, stock
 from .db import audit, get_settings, now
 from .money import CURRENCIES, decimal, fmt, plain, to_minor, whole
 from .security import chain_hash
@@ -126,7 +126,8 @@ def _parse_items(raw, currency, settings, today):
         if price < 0:
             raise Problem(f"Price for item {i} cannot be negative.")
         items.append({"description": clean(row.get("description"), f"Description for item {i}", 300, True),
-                      "qty": f"{qty.normalize():f}", "price": price, "total": whole(qty * price), **({"device": device} if device else {})})
+                      "qty": f"{qty.normalize():f}", "price": price, "total": whole(qty * price), **({"device": device} if device else {}),
+                      **({"stock_id": int(row["stock_id"])} if not device and str(row.get("stock_id") or "").isdecimal() else {})})
     seen = [v for x in items if "device" in x for v in (x["device"]["imei"], x["device"]["serial"]) if v]
     if len(seen) != len(set(seen)):
         raise Problem("The same IMEI or serial number is on this document twice.")
@@ -297,6 +298,7 @@ def _commit(con, snap, parent, user, request_id, ip, signature=None):
     cur = con.execute(f"INSERT INTO documents ({cols}) VALUES ({','.join(':' + k for k in row)})", row)
     doc = con.execute("SELECT * FROM documents WHERE id = ?", (cur.lastrowid,)).fetchone()
     devices.store(con, doc["id"], snap)
+    stock.sold(con, doc, snap, user, Problem)
     named = devices.summary(snap)
     audit(con, user, f"{NOUN[kind]} issued", {
         **({"devices": named} if named else {}), **({"warning": snap["flag"]} if snap.get("flag") else {}),
@@ -372,6 +374,7 @@ def void(con, doc_id, data, user, ip):
         "reason": reason, "customer": doc["customer_name"],
         "amount": fmt(headline_amount(doc), doc["currency"])}, doc["number"], ip)
     doc = con.execute("SELECT * FROM documents WHERE id = ?", (doc["id"],)).fetchone()
+    stock.returned(con, doc, user)
     delivery.queue_owner_alert(con, doc, "voided", user["name"], user["issuer_code"], reason)
     return doc
 

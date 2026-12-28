@@ -1,3 +1,5 @@
+import { scan } from "./scan.js";
+
 // ---------------------------------------------------------------- helpers
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -153,14 +155,14 @@ function showCode(title, code, note, after) {
 // ---------------------------------------------------------------- shell and routing
 const pages = [
   ["overview", "Overview", overviewPage, true], ["issue", "Issue", issuePage], ["register", "Register", registerPage],
-  ["devices", "Devices", devicesPage], ["staff", "Staff", staffPage, true],
+  ["devices", "Devices", devicesPage], ["stock", "Stock", stockPage], ["staff", "Staff", staffPage, true],
   ["audit", "Audit log", auditPage, true], ["settings", "Settings", settingsPage, true],
 ];
 const paths = {
   overview: "M4 20V11M10 20V4M16 20v-6M21 20H3", issue: "M12 5v14M5 12h14", register: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   devices: "M8 2h8a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM11 18.5h2", staff: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-4 2.5-6 6-6s6 2 6 6M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 .8 3 2.7 3 5.5",
   audit: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
-  more: "M5 12h.01M12 12h.01M19 12h.01", bell: "M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8M10 20.5a2.2 2.2 0 0 0 4 0",
+  stock: "M3 8l9-5 9 5v9l-9 5-9-5zM3 8l9 5 9-5M12 13v9", more: "M5 12h.01M12 12h.01M19 12h.01", bell: "M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8M10 20.5a2.2 2.2 0 0 0 4 0",
 };
 const icon = (id) => html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[id]}"/></svg>`;
 
@@ -183,7 +185,7 @@ function drawBar(current) {
     <nav aria-label="Main">${allowed.map(link)}</nav>
     <div class="who">${me.role === "owner" && html`<button id="bell" aria-label="Alerts, ${alerts.unread} unread">${icon("bell")}<span>Alerts</span>${badge}</button>`}
       <div>${me.name}<small>${me.issuer_code}</small></div><button id="out">Sign out</button></div>`);
-  const main = me.role === "owner" ? allowed.slice(0, 4) : allowed, rest = allowed.filter((p) => !main.includes(p));
+  const main = me.role === "owner" ? allowed.filter((p) => ["overview", "issue", "register", "stock"].includes(p[0])) : allowed, rest = allowed.filter((p) => !main.includes(p));
   render($("#tabs"), html`${main.map(link)}<button id="more" ${rest.some((p) => p[0] === current) && html`aria-current="page"`}>${icon("more")}More</button>`);
   $("#out").onclick = signOut;
   $("#more").onclick = () => {
@@ -298,7 +300,32 @@ async function drawPush(box, quiet) {
   };
 }
 document.addEventListener("click", (e) => { if (!e.target.closest(".panel, #bell")) $(".panel")?.remove(); });
+// A plugged-in barcode scanner presses Enter after the number. In a form that has Scan fields, that moves on instead of submitting.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.target.closest?.(".scanrow") || e.target.tagName !== "INPUT" || !e.target.form?.querySelector("[name=kind]")) return;
+  e.preventDefault();
+  const fields = $$("input:not([type=hidden], [type=radio])", e.target.form).filter((i) => i.offsetParent);
+  fields[fields.indexOf(e.target) + 1]?.focus();
+});
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") $(".panel")?.remove(); });
+
+// ---------------------------------------------------------------- scanning
+// Barcode fields: a Scan button for the camera. A plugged-in barcode scanner types straight into the field.
+const scanButton = (what) => html`<button type="button" class="scan" data-scan="${what}">Scan</button>`;
+const takeImei = (raw) => { const m = raw.replace(/[^\d]/g, " ").split(" ").map((s) => s.slice(0, 15)).find(imeiOk); return m || ""; };
+const takeSerial = (raw) => { const s = raw.toUpperCase(); return /^[A-Z0-9][A-Z0-9\-\/]{4,24}$/.test(s) && !imeiOk(s) && !/^\d{12,14}$/.test(s) ? s : ""; };
+document.addEventListener("click", async (e) => {
+  const what = e.target.dataset?.scan;
+  if (!what) return;
+  const input = $("input", e.target.parentElement);
+  try {
+    const value = await scan(what === "serial" ? "Scan the serial number" : "Scan the IMEI", what === "serial" ? takeSerial : what === "either" ? (raw) => takeImei(raw) || takeSerial(raw) : takeImei);
+    if (!value) return;
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    toast(`Read ${value}. Check it matches.`);
+  } catch (err) { toast(err.message); }
+});
 
 // ---------------------------------------------------------------- issue
 // Exact decimal arithmetic for the on-screen total; the server recalculates everything.
@@ -360,20 +387,23 @@ async function issuePage(arg, current) {
   if (!current()) return;
   let requestId = newId(), dirty = false, count = 0;
   const zero = f.places ? "0." + "0".repeat(f.places) : "0";
+  const inStock = (kind) => f.stock.filter((s) => s.kind === kind);
+  const stockPick = (kind) => inStock(kind).length > 0 && html`<label class="${kind === "device" ? "wide" : "desc"}">Choose from stock <select class="fromstock"><option value="">Not in the list, I will type it</option>${inStock(kind).map((s) =>
+    html`<option value="${s.id}">${s.name}${s.storage && `, ${s.storage}`}${s.imei ? `, IMEI ending ${s.imei.slice(-4)}` : s.serial ? `, serial ${s.serial}` : ""}${kind === "item" ? `, ${s.qty} left` : ""}, ${s.price_label}</option>`)}</select></label>`;
   const deviceCard = () => { const n = ++count; return html`<fieldset class="item device" data-kind="device">
     <div class="title"><h3 style="font-size:15px">Device</h3><button type="button" class="quiet x">Remove</button></div>
-    <div class="fields keep">
+    <div class="fields keep">${stockPick("device")}
       <label class="wide">Phone or device model <input class="model" maxlength="80" placeholder="iPhone 11, 128GB, black" autocomplete="off"></label>
       <div class="wide pick" role="radiogroup" aria-label="Warranty tier"><label><input type="radio" name="tier${n}" value="new">Brand-new</label><label><input type="radio" name="tier${n}" value="used">Used</label></div>
-      <label class="wide">IMEI, 15 digits <input class="imei num" style="text-align:left" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="Dial *#06# to see it"></label>
-      <label>Serial number <input class="serial" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
-      <label>Date of purchase <input class="bought" type="date" value="${f.today}" max="${f.today}"></label>
+      <div class="wide scanrow"><label>IMEI, 15 digits <input class="imei num" style="text-align:left" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="Dial *#06# to see it"></label>${scanButton("imei")}</div>
+      <div class="wide scanrow"><label>Serial number <input class="serial" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>${scanButton("serial")}</div>
+      <label class="wide">Date of purchase <input class="bought" type="date" value="${f.today}" max="${f.today}"></label>
       <label class="wide charge" hidden>Battery health, % <input class="battery num" style="text-align:left" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="84"></label>
       <label class="wide">Condition and notes <input class="condition" maxlength="200" autocomplete="off" placeholder="Sealed box, or marks and past repairs"></label>
       <label class="wide">Price, ${f.symbol} <input class="price num" inputmode="decimal" autocomplete="off" placeholder="${zero}"></label></div>
     <p class="hint" aria-live="polite"></p></fieldset>`; };
   const otherCard = () => html`<fieldset class="item other" data-kind="other"><div class="title"><h3 style="font-size:15px">Accessory or service</h3><button type="button" class="quiet x">Remove</button></div>
-    <div class="fields"><label class="desc">Description <input class="name" maxlength="300" autocomplete="off"></label><label>Qty <input class="qty num" inputmode="decimal" value="1"></label>
+    <div class="fields">${stockPick("item")}<label class="desc">Description <input class="name" maxlength="300" autocomplete="off"></label><label>Qty <input class="qty num" inputmode="decimal" value="1"></label>
     <label>Price each, ${f.symbol} <input class="price num" inputmode="decimal" autocomplete="off" placeholder="${zero}"></label></div></fieldset>`;
 
   render(view, html`<form class="issue" novalidate><div class="head">
@@ -463,7 +493,7 @@ async function issuePage(arg, current) {
       customer: { name: v.c_name.value, phone: v.c_phone.value, email: v.c_email.value, address: v.c_address.value },
       items: $$(".item", rows).map((r) => r.dataset.kind === "device"
         ? (get(r, "model") || get(r, "imei") || get(r, "serial") || get(r, "price")) && { price: get(r, "price"), device: { model: get(r, "model"), serial: get(r, "serial"), imei: get(r, "imei"), tier: tierOf(r), battery: tierOf(r) === "used" ? get(r, "battery") : "", condition: get(r, "condition"), purchase_date: get(r, "bought") } }
-        : (get(r, "name") || get(r, "price")) && { description: get(r, "name"), qty: get(r, "qty"), price: get(r, "price") }).filter(Boolean) };
+        : (get(r, "name") || get(r, "price")) && { stock_id: $(".fromstock", r)?.value || "", description: get(r, "name"), qty: get(r, "qty"), price: get(r, "price") }).filter(Boolean) };
   }
   // The customer signed what was on screen, so any later change to it needs a new signature.
   function changed(name) {
@@ -493,6 +523,17 @@ async function issuePage(arg, current) {
     };
     $("#addDevice").onclick = () => add(deviceCard());
     $("#addOther").onclick = () => add(otherCard());
+    rows.addEventListener("change", (e) => {
+      if (!e.target.matches(".fromstock")) return;
+      const s = f.stock.find((x) => x.id === +e.target.value), card = e.target.closest(".item"), put = (c, v) => { $("." + c, card).value = v; };
+      if (!s) return;
+      if (s.kind === "device") {
+        put("model", [s.name, s.storage].filter(Boolean).join(", ")); put("imei", s.imei); put("serial", s.serial); put("condition", s.condition); put("battery", s.battery ?? "");
+        $(`input[value=${s.tier}]`, card).checked = true;
+      } else put("name", s.name);
+      put("price", money(scaled(s.price, f.places), { ...f, symbol: "" }));
+      changed();
+    });
     rows.addEventListener("click", (e) => {
       if (!e.target.closest(".x")) return;
       e.target.closest(".item").remove(); changed();
@@ -545,7 +586,7 @@ function deviceFacts(list, short) {
 async function devicesPage(arg, current) {
   const owner = me.role === "owner";
   render(view, html`<div class="head"><h1>Devices</h1></div><div class="cards">
-    <form class="card pad"><label>${owner ? "Search by IMEI, serial number, model or customer" : "Full IMEI or serial number"} <input name="q" type="search" autocomplete="off" autofocus></label>
+    <form class="card pad"><div class="scanrow"><label>${owner ? "Search by IMEI, serial number, model or customer" : "Full IMEI or serial number"} <input name="q" type="search" autocomplete="off" autofocus></label>${scanButton("either")}</div>
       <p class="soft" style="margin-top:10px">Compare the phone in your hand with the record before accepting a return or warranty claim. If the numbers differ, it is not the device you sold.</p></form>
     <div id="results"></div></div>`);
   const labels = { covered: "Under warranty", expired: "Warranty ended", void: "Receipt voided", refunded: "Refunded" };
@@ -644,6 +685,83 @@ function drawDocument(d) {
     <label>Reason, printed on the credit note <input name="reason" maxlength="200" required></label>
     <div class="actions"><button class="primary">Issue credit note</button><button type="button" data-close>Cancel</button></div></form>`,
     "credit", (doc) => `${doc.number} issued`, { request_id: newId() }));
+}
+
+// ---------------------------------------------------------------- stock
+async function stockPage(arg, current) {
+  const owner = me.role === "owner";
+  render(view, html`<div class="head"><h1>Stock</h1><div class="actions"><button class="primary" id="newDevice">Register a device</button><button id="newItem">Register an accessory</button></div></div>
+    <div class="cards"><dl class="figures" id="left"></dl>
+    <form class="card pad two"><label>Search <input name="q" type="search" autocomplete="off" placeholder="Name, storage, IMEI, serial number or supplier"></label>
+      <label>Show <select name="show"><option value="">Left in the shop</option><option value="gone">Sold or removed</option><option value="all">Everything</option></select></label></form>
+    <div id="counts"></div><div id="results"></div></div><datalist id="suppliers"></datalist><datalist id="sizes">${["32GB", "64GB", "128GB", "256GB", "512GB", "1TB"].map((v) => html`<option value="${v}">`)}</datalist>`);
+  let latest = 0, timer;
+  async function load() {
+    const run = ++latest, d = await api("stock?" + new URLSearchParams(new FormData($("form", view))));
+    if (run !== latest || !current()) return;
+    render($("#left"), html`<div class="card lead"><dt>Phones and devices left</dt><dd>${d.devices}</dd></div><div class="card"><dt>Accessories left</dt><dd>${d.items}</dd></div>
+      ${owner && html`<div class="card"><dt>Worth at selling price</dt><dd>${d.worth}</dd></div>`}`);
+    const filtered = [...new FormData($("form", view)).values()].some(Boolean);
+    render($("#suppliers"), d.suppliers.map((v) => html`<option value="${v}">`));
+    render($("#counts"), d.models.length > 0 && !filtered && html`<div class="card pad"><h2>How many are left</h2><dl class="facts tally">${d.models.map(([name, n]) => html`<div><dt>${name}</dt><dd>${n}</dd></div>`)}</dl></div>`);
+    render($("#results"), d.rows.length ? html`<div class="card"><table class="list"><thead><tr><th>Item</th><th class="num">Left</th><th>Condition</th><th>Supplier</th><th class="num">Selling price</th><th>Recorded</th><th></th></tr></thead><tbody>${d.rows.map((s) => html`<tr>
+        <td><b style="font-weight:600">${s.name}${s.storage && `, ${s.storage}`}</b>${s.imei && html`<small>IMEI ${s.imei}</small>`}${s.serial && html`<small>Serial ${s.serial}</small>`}</td>
+        <td class="num">${s.qty > 0 ? s.kind === "device" ? html`<span class="state issued">In shop</span>` : s.qty : html`<span class="state">${s.kind === "device" ? "Gone" : "None left"}</span>`}</td>
+        <td>${s.tier_label || "Accessory"}${s.battery && `, battery ${s.battery}%`}<small>${s.condition}</small></td><td>${s.supplier}</td><td class="num">${s.price_label}</td>
+        <td>${when(s.added_at)}<small>${s.added_by}</small></td>
+        <td class="full"><div class="actions"><button class="quiet" data-act="history" data-id="${s.id}">History</button>${s.kind === "item" && html`<button class="quiet" data-act="add" data-id="${s.id}">Add more</button>`}
+          ${owner && s.qty > 0 && html`<button class="quiet" data-act="price" data-id="${s.id}">Change price</button><button class="quiet" data-act="remove" data-id="${s.id}">Remove</button>`}</div></td></tr>`)}</tbody></table></div>`
+      : html`<div class="card empty"><p>${filtered ? "Nothing matches." : "Nothing is registered yet. Register each phone with its IMEI, and accessories with how many you have. They come off this list when a receipt is issued."}</p></div>`);
+    rowsNow = d.rows;
+  }
+  let rowsNow = [];
+  const go = () => load().catch((e) => { if (me && current()) render($("#results"), html`<p class="error">${e.message}</p>`); });
+  $("form", view).addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(go, 200); });
+  $("form", view).addEventListener("submit", (e) => { e.preventDefault(); go(); });
+  const ask = (content, path, done) => {
+    openDialog(content);
+    onSubmit($("form", dialog), async (data) => { await api(path, data); dialog.close(); toast(done(data)); go(); });
+  };
+  const buttons = (label, kind = "primary") => html`<div class="actions"><button class="${kind}">${label}</button><button type="button" data-close>Cancel</button></div>`;
+  const registerDevice = (last = {}) => {
+    openDialog(html`<h2>Register a device</h2>${last.done && html`<p class="notice">${last.done} registered. Now the next one: only the IMEI and serial number are empty.</p>`}<form class="stack"><input type="hidden" name="kind" value="device">
+      <div class="two keep sizes"><label>Phone or device model <input name="model" maxlength="60" value="${last.model}" placeholder="iPhone 11, black" autocomplete="off" required></label><label>Storage <input name="storage" list="sizes" maxlength="20" value="${last.storage}" placeholder="128GB" autocomplete="off"></label></div>
+      <div class="pick" role="radiogroup" aria-label="Brand-new or used"><label><input type="radio" name="tier" value="new" ${last.tier === "new" && "checked"} required>Brand-new</label><label><input type="radio" name="tier" value="used" ${last.tier === "used" && "checked"}>Used</label></div>
+      <div class="scanrow"><label>IMEI, 15 digits <input name="imei" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="Dial *#06# to see it"></label>${scanButton("imei")}</div>
+      <div class="scanrow"><label>Serial number <input name="serial" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>${scanButton("serial")}</div>
+      <label class="charge" ${last.tier !== "used" && "hidden"}>Battery health, % <input name="battery" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+      <label>Condition and notes <input name="condition" maxlength="200" value="${last.condition}" placeholder="Sealed box, or marks and past repairs" autocomplete="off" required></label>
+      <label>Supplier, or where it came from <input name="supplier" list="suppliers" maxlength="80" value="${last.supplier}" autocomplete="off" required></label>
+      <label>Selling price, ₦ <input name="price" class="num" inputmode="decimal" value="${last.price}" autocomplete="off" required></label>
+      <p class="soft">Today's date and your name are recorded with it.</p>
+      <div class="actions"><button class="primary">Register device</button><button value="again">Register and add another</button><button type="button" data-close>Cancel</button></div></form>`);
+    const form = $("form", dialog);
+    form.addEventListener("change", (e) => { if (e.target.name === "tier") $(".charge", form).hidden = e.target.value !== "used"; });
+    onSubmit(form, async (data, button) => {
+      await api("stock", data);
+      go();
+      if (button?.value === "again") { registerDevice({ ...data, done: data.model }); $("[name=imei]", dialog).focus(); }
+      else { dialog.close(); toast(`${data.model} registered`); }
+    });
+  };
+  $("#newDevice").onclick = () => registerDevice();
+  $("#newItem").onclick = () => ask(html`<h2>Register an accessory</h2><form class="stack"><input type="hidden" name="kind" value="item"><label>Name <input name="name" maxlength="80" placeholder="USB-C charger" autocomplete="off" required></label>
+    <div class="two"><label>How many <input name="qty" class="num" inputmode="numeric" value="1" required></label><label>Selling price each, ₦ <input name="price" class="num" inputmode="decimal" autocomplete="off" required></label></div><label>Supplier, or where it came from <input name="supplier" list="suppliers" maxlength="80" autocomplete="off" required></label>${buttons("Register accessory")}</form>`, "stock", (d) => `${d.name} registered`);
+  $("#results").onclick = async (e) => {
+    const { act, id } = e.target.dataset, s = rowsNow.find((x) => x.id === +id);
+    if (!s) return;
+    if (act === "add") ask(html`<h2>Add more ${s.name}</h2><p>${s.qty} left now.</p><form class="stack"><label>How many arrived <input name="qty" class="num" inputmode="numeric" required></label>${buttons("Add to stock")}</form>`, `stock/${id}/add`, () => "Stock updated");
+    if (act === "price") ask(html`<h2>Selling price for ${s.name}</h2><form class="stack"><label>New price, ₦ <input name="price" class="num" inputmode="decimal" value="${s.price}" required></label>${buttons("Save price")}</form>`, `stock/${id}/price`, () => "Price saved");
+    if (act === "remove") ask(html`<h2>Remove ${s.name} from stock?</h2><p>Use this for lost, damaged or wrongly entered items. Sales come off by themselves.</p><form class="stack">
+      ${s.kind === "item" && html`<label>How many <input name="qty" class="num" inputmode="numeric" value="1" required></label>`}<label>Reason <input name="reason" maxlength="200" required></label>${buttons("Remove", "danger solid")}</form>`, `stock/${id}/remove`, () => "Removed from stock");
+    if (act === "history") {
+      try {
+        const h = await api("stock/" + id);
+        openDialog(html`<h2>${h.name}</h2><p>${h.qty} left.</p><ul class="history" style="margin:16px 0">${h.moves.map((m) => html`<li><b style="font-weight:600">${m.change > 0 ? "+" : ""}${m.change}</b> ${m.doc_id ? html`<a href="#/doc/${m.doc_id}">${m.reason}</a>` : m.reason}<br><span class="soft">${m.actor}, ${when(m.at)}</span></li>`)}</ul><div class="actions"><button data-close>Close</button></div>`);
+      } catch (err) { toast(err.message); }
+    }
+  };
+  await go();
 }
 
 // ---------------------------------------------------------------- register

@@ -111,6 +111,41 @@ CREATE TRIGGER IF NOT EXISTS devices_locked BEFORE UPDATE ON devices
   BEGIN SELECT RAISE(ABORT, 'Device records are locked'); END;
 CREATE TRIGGER IF NOT EXISTS devices_keep BEFORE DELETE ON devices
   BEGIN SELECT RAISE(ABORT, 'Device records cannot be deleted'); END;
+CREATE TABLE IF NOT EXISTS stock (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('device','item')),
+  name TEXT NOT NULL,
+  storage TEXT NOT NULL DEFAULT '',
+  supplier TEXT NOT NULL,
+  serial TEXT NOT NULL DEFAULT '',
+  imei TEXT NOT NULL DEFAULT '',
+  tier TEXT NOT NULL DEFAULT '',
+  condition TEXT NOT NULL DEFAULT '',
+  battery INTEGER,
+  currency TEXT NOT NULL,
+  price INTEGER NOT NULL,
+  added_by TEXT NOT NULL,
+  added_code TEXT NOT NULL,
+  added_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS stock_moves (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER NOT NULL REFERENCES stock(id),
+  change INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  doc_id INTEGER REFERENCES documents(id),
+  actor TEXT NOT NULL,
+  actor_code TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stock_moves_stock ON stock_moves(stock_id);
+CREATE INDEX IF NOT EXISTS stock_moves_doc ON stock_moves(doc_id);
+CREATE TRIGGER IF NOT EXISTS stock_keep BEFORE DELETE ON stock
+  BEGIN SELECT RAISE(ABORT, 'Stock records cannot be deleted'); END;
+CREATE TRIGGER IF NOT EXISTS stock_moves_locked BEFORE UPDATE ON stock_moves
+  BEGIN SELECT RAISE(ABORT, 'Stock history is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS stock_moves_keep BEFORE DELETE ON stock_moves
+  BEGIN SELECT RAISE(ABORT, 'Stock history is append-only'); END;
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id),
