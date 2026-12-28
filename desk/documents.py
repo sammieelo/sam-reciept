@@ -200,7 +200,7 @@ def build(con, data, user, preview=False):
         else:
             due = local.date() + timedelta(days=settings["due_days"])
 
-    account = _account(settings, kind, method, str(data.get("account") or ""))
+    account = _account(settings, kind, method, data.get("account"), currency)
     has_device = any("device" in i for i in items)
     signature = devices.parse_signature(data.get("signature"), Problem)
     if kind == "receipt" and has_device and settings["require_signature"] and not signature and not preview:
@@ -221,19 +221,37 @@ def build(con, data, user, preview=False):
     return snap, parent, signature
 
 
-def _account(settings, kind, method, number):
-    """The bank account printed under Pay to. Staff choose from the owner's list and can never type one in."""
-    accounts = settings["accounts"]
-    if method == "Cash" or not accounts:
+NEW_ACCOUNT = "Bank account is not on your saved list"
+
+
+def parse_account(row, currency):
+    """Bank, account number and account name, or None when all three are empty."""
+    row = row if isinstance(row, dict) else {}
+    bank, name = clean(row.get("bank"), "Bank name", 60), clean(row.get("name"), "Name of account", 80)
+    number = re.sub(r"[\s-]", "", clean(row.get("number"), "Account number", 40)).upper()
+    if not (bank or name or number):
         return None
-    if not number:
-        if kind == "invoice" or method == "Bank transfer":
-            raise Problem("Choose the account the customer pays into.")
+    if not (bank and name and number):
+        raise Problem("Payment details need the bank name, account number and name of account.")
+    if not re.fullmatch(r"[0-9]{10}" if currency == "NGN" else r"[0-9A-Z]{4,34}", number):
+        raise Problem(f"The account number for {bank} " + ("must be exactly 10 digits." if currency == "NGN" else "is not valid."))
+    return {"bank": bank, "number": number, "name": name}
+
+
+def _account(settings, kind, method, raw, currency):
+    """The bank details printed under Payment details. Staff type them in, or pick one the owner saved."""
+    if method == "Cash":
         return None
-    account = next((a for a in accounts if a["number"] == number), None)
-    if not account:
-        raise Problem("That account is not on the owner's list any more. Choose another one.")
-    return dict(account)
+    account = parse_account(raw, currency)
+    if not account and (kind == "invoice" or method == "Bank transfer"):
+        raise Problem("Enter the payment details: bank name, account number and name of account.")
+    return account
+
+
+def unlisted(con, snap):
+    """True when the owner keeps a list of accounts and this sale used a different one."""
+    saved = get_settings(con)["accounts"]
+    return bool(snap.get("account") and saved and snap["account"]["number"] not in [a["number"] for a in saved])
 
 
 def _receipt_devices(con, items, parent, data, settings, today):
@@ -319,7 +337,7 @@ def _commit(con, snap, parent, user, request_id, ip, signature=None):
         **({"devices": named} if named else {}), **({"warning": snap["flag"]} if snap.get("flag") else {}),
         **({"signed": "customer signature captured"} if snap.get("signature") else {}),
         "customer": doc["customer_name"], "amount": fmt(headline_amount(doc), doc["currency"]),
-        "issuance_code": code, "record": row["hash"], **({"paid_into": account_line(snap["account"])} if snap.get("account") else {}), **({"reason": snap["reason"]} if snap["reason"] else {})},
+        "issuance_code": code, "record": row["hash"], **({"account_check": NEW_ACCOUNT} if unlisted(con, snap) else {}), **({"paid_into": account_line(snap["account"])} if snap.get("account") else {}), **({"reason": snap["reason"]} if snap["reason"] else {})},
         doc["number"], ip)
     delivery.queue_owner_alert(con, doc, "issued", user["name"], user["issuer_code"], snap["reason"])
     return doc

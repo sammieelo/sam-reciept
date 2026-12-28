@@ -647,20 +647,14 @@ def validate_settings(con, data):
     if "accounts" in data:
         rows = data["accounts"] if isinstance(data["accounts"], list) else []
         accounts = []
+        currency = data.get("currency", s["currency"])
         for row in rows[:20]:
-            row = row if isinstance(row, dict) else {}
-            bank, name = clean(row.get("bank"), "Bank name", 60), clean(row.get("name"), "Account name", 80)
-            number = re.sub(r"[\s-]", "", clean(row.get("number"), "Account number", 40))
-            if not (bank or name or number):
+            account = documents.parse_account(row, currency)
+            if not account:
                 continue
-            if not (bank and name and number):
-                raise Problem("Each account needs a bank, an account number and an account name.")
-            if not re.fullmatch(r"[0-9]{10}" if data.get("currency", s["currency"]) == "NGN" else r"[0-9A-Z]{4,34}", number):
-                raise Problem(f"The account number for {bank} must be exactly 10 digits." if data.get("currency", s["currency"]) == "NGN"
-                              else f"The account number for {bank} is not valid.")
-            if number in [a["number"] for a in accounts]:
-                raise Problem(f"Account {number} is on the list twice.")
-            accounts.append({"bank": bank, "number": number, "name": name})
+            if account["number"] in [a["number"] for a in accounts]:
+                raise Problem(f"Account {account['number']} is on the list twice.")
+            accounts.append(account)
         s["accounts"] = accounts
     for key, label in (("email", "Business email"), ("owner_email", "Owner email")):
         if key in data:

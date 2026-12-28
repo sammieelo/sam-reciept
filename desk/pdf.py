@@ -430,22 +430,26 @@ def _layout_b(s, doc, logo, stamp, sign):
             s.text(sw / 2, 160 + i * 16, ln, size, align="center", space=2.5 if size == 14 else 1.4, fit=sw - 30)
         if not full:
             return
-        # The shop's own details sit under its name. "Pay to" is only ever the account the money goes into.
-        top = 160 + (len(lines) - 1) * 16 + 21
-        for v in (b["address"], b["phone"], b["email"], b["website"], f"Tax ID: {b['tax_id']}" if b["tax_id"] else "",
-                  f"CAC Reg. No: {b['cac_number']}" if b.get("cac_number") else ""):
-            for ln in s.wrap(v, sw - 34, 8):
-                s.text(sw / 2, top, ln, 8, color=SOFT, align="center", fit=sw - 24)
+        # Only the registration numbers sit under the name; the shop's details are the "Pay to" block.
+        top = 160 + (len(lines) - 1) * 16 + 19
+        for v in (f"CAC Reg. No: {b['cac_number']}" if b.get("cac_number") else "", f"Tax ID: {b['tax_id']}" if b["tax_id"] else ""):
+            if v:
+                s.text(sw / 2, top, v, 8, color=SOFT, align="center", fit=sw - 24)
                 top += 11.5
         account = doc.get("account")
-        if "account" not in doc and b.get("account_number"):  # issued before accounts were chosen per sale
+        if "account" not in doc and b.get("account_number"):  # issued before bank details were entered per sale
             account = {"bank": b["bank_name"], "number": b["account_number"], "name": b["account_name"] or name}
-        heading, lines = _payment(doc)
-        if doc["type"] == "invoice":
-            heading, lines = "OTHER WAYS TO PAY", [b["payment_other"]] if b["payment_other"] else []
-        sections = [("PAID TO" if doc["type"] == "receipt" else "PAY TO",
-                     [account["number"], account["bank"], account["name"]] if account and doc["type"] != "credit_note" else []),
-                    (heading, lines), ("TERMS", [b["terms"]] if doc["type"] == "invoice" and b["terms"] else []),
+        bank = [account["bank"], account["name"], account["number"]] if account else []
+        if doc["type"] == "credit_note":
+            details = _payment(doc)
+        elif doc["type"] == "invoice":
+            details = ("PAYMENT DETAILS", bank + ([b["payment_other"]] if b["payment_other"] else []))
+        else:
+            how = [] if doc["method"] == "Bank transfer" and bank else [doc["method"]]
+            details = ("PAYMENT DETAILS", how + bank + ([f"Ref: {doc['reference']}"] if doc["reference"] else []))
+        sections = [("FROM" if doc["type"] == "credit_note" else "PAY TO",
+                     [v for v in (name, b["address"], b["phone"], b["email"], b["website"]) if v]), details,
+                    ("TERMS", [b["terms"]] if doc["type"] == "invoice" and b["terms"] else []),
                     ("NOTE", [doc["note"]] if doc.get("note") else [])]
         sections = [(title, body) for title, body in sections if body]
         # Everything must fit between the logo and the verification block: start higher first, then use smaller type.

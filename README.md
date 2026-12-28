@@ -51,9 +51,9 @@ not the phone you sold. Staff can look up any device by its full number, but onl
 
 ## Bank accounts
 
-- The owner adds the shop's accounts in Settings. For each transfer or invoice, staff choose which one the customer pays into. They cannot type one in.
-- The chosen account prints under Pay to on an invoice and Paid to on a receipt. Cash sales show no account.
-- Your alerts say which account was used, so you can check that the money arrived.
+- For each transfer or invoice, staff type the bank name, account number and name of account. They print under Payment details. Cash sales show "Cash".
+- The owner can save the shop's accounts in Settings. Staff can then fill one in with a tap, and the owner's alert says so when a sale used an account that is not on the list.
+- Every alert says which account was used, so you can check that the money arrived.
 
 ## Alerts and sending
 

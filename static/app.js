@@ -427,8 +427,10 @@ async function issuePage(arg, current) {
           <label>Payment reference (optional) <input name="reference" maxlength="60"></label></div>
         <div class="stack" data-for="invoice" hidden><label>Due date <input name="due_date" type="date" value="${f.due}" min="${f.today}"></label>
 </div>
-        ${f.accounts.length > 0 ? html`<label id="into">Customer pays into <select name="account"><option value="">${f.accounts.length > 1 ? "Choose the account" : "None"}</option>${f.accounts.map((a) => html`<option value="${a.number}" ${f.accounts.length === 1 && "selected"}>${a.bank}, ${a.number}, ${a.name}</option>`)}</select></label>`
-          : html`<p class="soft" id="into">No bank accounts yet. The owner adds them in Settings, and staff choose one here.</p>`}
+        <fieldset id="into" class="stack"><h3 style="font-size:15px">Payment details</h3>
+          ${f.accounts.length > 0 && html`<label>Fill from a saved account <select id="saved"><option value="">Type them in</option>${f.accounts.map((a) => html`<option value="${a.number}">${a.bank}, ${a.number}, ${a.name}</option>`)}</select></label>`}
+          <div class="two"><label>Bank name <input name="a_bank" maxlength="60" autocomplete="off"></label><label>Account number <input name="a_number" inputmode="numeric" maxlength="20" autocomplete="off"></label></div>
+          <label>Name of account <input name="a_name" maxlength="80" autocomplete="off"></label></fieldset>
         <label>Note on the document (optional) <input name="note" maxlength="300"></label></div></section>
       <section class="card pad" id="sign"><div class="title"><h2>Customer signature</h2><button type="button" class="quiet" id="clear">Clear</button></div>
         <div class="terms">${f.warranty.map(([head, text]) => html`<p>${head && html`<b>${head}</b>`}${text}</p>`)}</div>
@@ -487,7 +489,7 @@ async function issuePage(arg, current) {
   }
   function payload() {
     const v = form.elements, base = { type: kind(), request_id: requestId, note: v.note.value,
-      account: $("#into").hidden ? "" : v.account?.value || "",
+      account: $("#into").hidden ? null : { bank: v.a_bank.value, number: v.a_number.value, name: v.a_name.value },
       email_customer: !!v.email_customer?.checked, signature: pad.signed() ? pad.data() : "" };
     if (base.type === "receipt") Object.assign(base, { method: v.method.value, reference: v.reference.value, amount_paid: v.amount_paid.value });
     else base.due_date = v.due_date.value;
@@ -543,6 +545,11 @@ async function issuePage(arg, current) {
       e.target.closest(".item").remove(); changed();
     });
   }
+  if ($("#saved")) $("#saved").addEventListener("change", (e) => {
+    const a = f.accounts.find((x) => x.number === e.target.value) || { bank: "", number: "", name: "" };
+    for (const k of ["bank", "number", "name"]) form.elements["a_" + k].value = a[k];
+    changed();
+  });
   leaving = () => dirty;
   refresh();
 
@@ -946,7 +953,7 @@ async function settingsPage(arg, current) {
       ${tick("require_signature", "A customer signature is required on every device receipt")}</div>
     <div class="group card"><h2>Money</h2><div class="two"><label>Currency <select name="currency">${options(data.currencies, s.currency)}</select></label><label>Timezone <select name="timezone">${options(data.timezones, s.timezone)}</select></label></div>
       <div class="two">${field("tax_label", "Tax name", html`maxlength="12"`)}${field("tax_rate", "Tax rate, %", html`inputmode="decimal"`)}</div></div>
-    <div class="group card"><h2>Bank accounts</h2><p class="soft">Staff choose one of these for each transfer or invoice. It prints under Pay to. Only you can add or change them.</p>
+    <div class="group card"><h2>Saved bank accounts (optional)</h2><p class="soft">Staff type the bank details on each sale. If you save your accounts here, they can fill them in with one tap, and your alert warns you when a sale used an account that is not on this list.</p>
       <div id="accounts" class="stack"></div><p><button type="button" id="addAccount">Add an account</button></p></div>
     <div class="group card"><h2>Invoices</h2>
       ${area("payment_other", "Other ways to pay")}${area("terms", "Terms")}${field("due_days", "Days until an invoice is due", html`inputmode="numeric"`)}</div>

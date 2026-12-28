@@ -95,6 +95,8 @@ def wait(check, seconds=8):
 
 
 def sale(kind="receipt", **extra):
+    if kind == "invoice":
+        extra.setdefault("account", {"bank": "Test Bank", "number": "0123456789", "name": "Sammie Tech"})
     return {"type": kind, "request_id": str(uuid.uuid4()),
             "customer": {"name": "Laura Bennett", "email": "laura@example.com", "phone": "0801 234 5678", "address": "12 Marina Road"},
             "items": [{"description": "Design work", "qty": "1.5", "price": "1000.33"},
@@ -409,7 +411,7 @@ class AppTest(unittest.TestCase):
         twin["items"] *= 2
         self.assertEqual(self.ada.call("/api/documents", twin)[0], 400)
 
-    def test_bank_accounts_are_the_owners_to_set(self):
+    def test_payment_details(self):
         one, two = {"bank": "Test Bank", "number": "0123456789", "name": "Sammie Tech"}, {"bank": "Other Bank", "number": "9876543210", "name": "Sammie Tech"}
         keep = lambda rows: self.owner.call("/api/settings", {"accounts": rows})
         for bad in ([{**one, "number": "12345"}], [{**one, "bank": ""}], [one, one]):
@@ -419,16 +421,21 @@ class AppTest(unittest.TestCase):
         try:
             self.assertEqual([a["number"] for a in self.ada.call("/api/form")[1]["accounts"]], ["0123456789", "9876543210"])
             sell = lambda kind="receipt", **k: self.ada.call("/api/documents", sale(kind, **k))
-            self.assertEqual(sell(method="Bank transfer")[0], 400)
-            self.assertEqual(sell("invoice")[0], 400)
-            self.assertEqual(sell(method="Bank transfer", account="5555555555")[0], 400)  # not on the list
+            other = {"bank": "Third Bank", "number": "5555 555 555", "name": "Someone Else"}
+            for bad in (None, {}, {**one, "name": ""}, {**one, "number": "123"}, "0123456789"):
+                self.assertEqual(sell(method="Bank transfer", account=bad)[0], 400, bad)
+            self.assertEqual(sell("invoice", account=None)[0], 400)
             self.assertEqual(sell(method="Card / POS")[1]["account"], "")
-            self.assertEqual(sell(method="Cash", account="9876543210")[1]["account"], "")
-            doc = sell(method="Bank transfer", account="9876543210")[1]
+            self.assertEqual(sell(method="Cash", account=two)[1]["account"], "")
+            alert = lambda doc: next(n["body"] for n in self.owner.call("/api/notifications")[1]["items"] if n["body"]["number"] == doc["number"])
+            doc = sell(method="Bank transfer", account=two)[1]
             self.assertEqual(doc["account"], "Other Bank 9876543210, Sammie Tech")
-            alert = next(n["body"] for n in self.owner.call("/api/notifications")[1]["items"] if n["body"]["number"] == doc["number"])
-            self.assertIn("9876543210", alert["payment"])
-            self.assertEqual(sell("invoice", account="0123456789")[0], 200)
+            self.assertIn("9876543210", alert(doc)["payment"])
+            self.assertEqual(alert(doc)["warning"], "")
+            doc = sell(method="Bank transfer", account=other)[1]
+            self.assertEqual(doc["account"], "Third Bank 5555555555, Someone Else")
+            self.assertIn("not on your saved list", alert(doc)["warning"])
+            self.assertEqual(sell("invoice", account=one)[0], 200)
         finally:
             self.assertEqual(keep([])[0], 200)
 
