@@ -1,0 +1,19 @@
+# Runs the app behind Caddy, which gets and renews the HTTPS certificate for DOMAIN.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      BASE_URL: https://${DOMAIN}
+      TRUST_PROXY: "1"
+    volumes: ["desk-data:/data"]
+  web:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN} --to app:8000
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy-data:/data"]
+volumes:
+  desk-data:
+  caddy-data:

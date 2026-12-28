@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Check a document</title>
+<meta name="theme-color" content="#16293a">
+<link rel="icon" href="/static/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="narrow">
+<section class="card pad">
+<h1 id="title">Check a document</h1>
+<form id="form" class="stack">
+<label>Verification code <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ISS-ST01-20261228-8F3A" required></label>
+<button class="primary">Check document</button>
+</form>
+<div id="result" aria-live="polite"></div>
+</section>
+</main>
+<script src="/static/verify.js" type="module"></script>
+</body>
+</html>
