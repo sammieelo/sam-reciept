@@ -71,6 +71,12 @@ def parse(raw, label, settings, today, clean, problem, day_label):
     if tier not in TIERS:
         raise problem(f"Choose brand-new or used for {model}.")
     condition = clean(raw.get("condition"), f"Condition of {model}", 200, True)
+    battery = None
+    if tier == "used":
+        percent = str(raw.get("battery") or "").replace("%", "").strip()
+        if percent and not (percent.isascii() and percent.isdigit() and 1 <= int(percent) <= 100):
+            raise problem(f"Battery health for {model} must be a whole number from 1 to 100.")
+        battery = int(percent) if percent else None
     try:
         purchased = date.fromisoformat(str(raw.get("purchase_date") or today.isoformat()))
     except ValueError:
@@ -79,7 +85,7 @@ def parse(raw, label, settings, today, clean, problem, day_label):
         raise problem(f"The date of purchase for {model} is in the future.")
     if (today - purchased).days > 3660:
         raise problem(f"The date of purchase for {model} is too long ago.")
-    return dated({"model": model, "serial": serial, "imei": imei, "tier": tier, "condition": condition},
+    return dated({"model": model, "serial": serial, "imei": imei, "tier": tier, "condition": condition, "battery": battery},
                  purchased, settings, day_label)
 
 
@@ -96,9 +102,9 @@ def summary(snap):
 def store(con, doc_id, snap):
     for item in snap["items"]:
         if d := item.get("device"):
-            con.execute("INSERT INTO devices (doc_id, model, serial, imei, tier, condition, purchase_date, warranty_until) "
-                        "VALUES (?,?,?,?,?,?,?,?)", (doc_id, d["model"], d["serial"], d["imei"], d["tier"],
-                                                     d["condition"], d["purchase_date"], d["warranty_until"]))
+            con.execute("INSERT INTO devices (doc_id, model, serial, imei, tier, condition, battery, purchase_date, warranty_until) "
+                        "VALUES (?,?,?,?,?,?,?,?,?)", (doc_id, d["model"], d["serial"], d["imei"], d["tier"],
+                                                     d["condition"], d.get("battery"), d["purchase_date"], d["warranty_until"]))
 
 
 SOLD = """
@@ -151,7 +157,7 @@ def find(con, text, today, user, day_label):
     for r in rows:
         mine = owner or r["staff_id"] == user["id"]
         out.append({"doc_id": r["doc_id"] if mine else None, "number": r["number"], "model": r["model"], "serial": r["serial"],
-                    "imei": r["imei"], "tier": TIERS[r["tier"]], "condition": r["condition"],
+                    "imei": r["imei"], "tier": TIERS[r["tier"]], "condition": r["condition"], "battery": r["battery"],
                     "purchased": day_label(date.fromisoformat(r["purchase_date"])),
                     "warranty": day_label(date.fromisoformat(r["warranty_until"])), "state": status(r, today.isoformat()),
                     "staff": f"{r['staff_name']} ({r['issuer_code']})", "customer": r["customer_name"] if mine else ""})

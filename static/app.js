@@ -368,7 +368,8 @@ async function issuePage(arg, current) {
       <label class="wide">IMEI, 15 digits <input class="imei num" style="text-align:left" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="Dial *#06# to see it"></label>
       <label>Serial number <input class="serial" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
       <label>Date of purchase <input class="bought" type="date" value="${f.today}" max="${f.today}"></label>
-      <label class="wide">Condition and notes <input class="condition" maxlength="200" autocomplete="off" placeholder="Sealed box, or marks, battery health, repairs"></label>
+      <label class="wide charge" hidden>Battery health, % <input class="battery num" style="text-align:left" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="84"></label>
+      <label class="wide">Condition and notes <input class="condition" maxlength="200" autocomplete="off" placeholder="Sealed box, or marks and past repairs"></label>
       <label class="wide">Price, ${f.symbol} <input class="price num" inputmode="decimal" autocomplete="off" placeholder="${zero}"></label></div>
     <p class="hint" aria-live="polite"></p></fieldset>`; };
   const otherCard = () => html`<fieldset class="item other" data-kind="other"><div class="title"><h3 style="font-size:15px">Accessory or service</h3><button type="button" class="quiet x">Remove</button></div>
@@ -403,12 +404,10 @@ async function issuePage(arg, current) {
         <div class="signbox"><canvas aria-label="Signature area"></canvas><span>I have checked the details, received the item as described and accept the warranty terms</span></div></section>
     </div>
     <aside class="aside"><section class="card pad"><h2>Summary</h2><div class="sums" aria-live="polite"></div>
-      <div class="stack"><label>PDF layout <select name="layout"><option value="A">Classic</option><option value="B">Sidebar</option></select></label>
-        ${f.email_ready && html`<label class="check"><input type="checkbox" name="email_customer"> Email the PDF to the customer</label>`}
+      <div class="stack">${f.email_ready && html`<label class="check"><input type="checkbox" name="email_customer"> Email the PDF to the customer</label>`}
         <div class="actions"><button class="primary">Issue receipt</button><button type="button" id="preview">Preview PDF</button></div></div></section></aside></div></form>`);
 
   const form = $("form", view), rows = $("#rows");
-  form.layout.value = f.layout;
   const kind = () => invoice ? "receipt" : form.elements.type.value;
   const pad = signaturePad($("canvas", form), () => { if (pad.signed()) { $("#resign").hidden = true; $("#sign .error")?.remove(); } dirty = dirty || pad.signed(); });
   $("#clear").onclick = () => { pad.clear(); $("#resign").hidden = true; };
@@ -431,6 +430,7 @@ async function issuePage(arg, current) {
     if (!invoice) $("h1", form).textContent = `New ${type}`;
     $$(".device", form).forEach((card) => {
       const imei = bare($(".imei", card).value), tier = tierOf(card), bought = $(".bought", card).value;
+      $(".charge", card).hidden = tier !== "used";
       render($(".hint", card), imei.length >= 15 && !imeiOk(imei) ? html`<span class="bad">This IMEI is not valid. Dial *#06# and compare every digit.</span>`
         : tier && bought ? html`Warranty valid to <b>${warrantyEnd(bought, tier, f)}</b>` : "Choose brand-new or used to set the warranty.");
     });
@@ -453,7 +453,7 @@ async function issuePage(arg, current) {
     render($(".sums", form), list.map(([k, v, main]) => html`<div class="${main && "main"}"><span>${k}</span><span>${v}</span></div>`));
   }
   function payload() {
-    const v = form.elements, base = { type: kind(), request_id: requestId, layout: v.layout.value, note: v.note.value,
+    const v = form.elements, base = { type: kind(), request_id: requestId, note: v.note.value,
       email_customer: !!v.email_customer?.checked, signature: pad.signed() ? pad.data() : "" };
     if (base.type === "receipt") Object.assign(base, { method: v.method.value, reference: v.reference.value, amount_paid: v.amount_paid.value });
     else base.due_date = v.due_date.value;
@@ -462,13 +462,13 @@ async function issuePage(arg, current) {
     return { ...base,
       customer: { name: v.c_name.value, phone: v.c_phone.value, email: v.c_email.value, address: v.c_address.value },
       items: $$(".item", rows).map((r) => r.dataset.kind === "device"
-        ? (get(r, "model") || get(r, "imei") || get(r, "serial") || get(r, "price")) && { price: get(r, "price"), device: { model: get(r, "model"), serial: get(r, "serial"), imei: get(r, "imei"), tier: tierOf(r), condition: get(r, "condition"), purchase_date: get(r, "bought") } }
+        ? (get(r, "model") || get(r, "imei") || get(r, "serial") || get(r, "price")) && { price: get(r, "price"), device: { model: get(r, "model"), serial: get(r, "serial"), imei: get(r, "imei"), tier: tierOf(r), battery: tierOf(r) === "used" ? get(r, "battery") : "", condition: get(r, "condition"), purchase_date: get(r, "bought") } }
         : (get(r, "name") || get(r, "price")) && { description: get(r, "name"), qty: get(r, "qty"), price: get(r, "price") }).filter(Boolean) };
   }
   // The customer signed what was on screen, so any later change to it needs a new signature.
   function changed(name) {
     dirty = true;
-    if (!["layout", "email_customer"].includes(name) && pad.signed()) { pad.clear(); $("#resign").hidden = false; }
+    if (name !== "email_customer" && pad.signed()) { pad.clear(); $("#resign").hidden = false; }
     refresh();
   }
   form.addEventListener("input", (e) => {
@@ -537,7 +537,7 @@ async function issuePage(arg, current) {
 function deviceFacts(list, short) {
   return list.map((d) => html`<dl class="facts" style="margin-bottom:12px"><div><dt>Model</dt><dd><b style="font-weight:600">${d.model}</b></dd></div>
     ${d.imei && html`<div><dt>IMEI</dt><dd>${d.imei}</dd></div>`}${d.serial && html`<div><dt>Serial number</dt><dd>${d.serial}</dd></div>`}
-    <div><dt>Condition</dt><dd>${d.condition}</dd></div>${short ? html`<div><dt>Tier</dt><dd>${d.tier}</dd></div>` : html`<div><dt>Purchased</dt><dd>${d.purchase_label}</dd></div>
+    ${d.tier === "Used" && html`<div><dt>Battery health</dt><dd>${d.battery ? d.battery + "%" : "Not recorded"}</dd></div>`}<div><dt>Condition</dt><dd>${d.condition}</dd></div>${short ? html`<div><dt>Tier</dt><dd>${d.tier}</dd></div>` : html`<div><dt>Purchased</dt><dd>${d.purchase_label}</dd></div>
     <div><dt>Warranty, ${d.tier.toLowerCase()}</dt><dd>Valid to ${d.warranty_label}</dd></div>`}</dl>`);
 }
 
@@ -556,7 +556,7 @@ async function devicesPage(arg, current) {
     const { rows } = await api("devices?q=" + encodeURIComponent(q));
     if (run !== latest || !current()) return;
     render($("#results"), rows.length ? html`<div class="found">${rows.map((d) => html`<article class="card pad"><div class="title"><h2>${d.model}</h2><span class="state ${d.state}">${labels[d.state]}</span></div>
-      <dl class="facts">${[["IMEI", d.imei], ["Serial number", d.serial], ["Tier", d.tier], ["Condition when sold", d.condition], ["Purchased", d.purchased], ["Warranty valid to", d.warranty],
+      <dl class="facts">${[["IMEI", d.imei], ["Serial number", d.serial], ["Tier", d.tier], ["Battery health when sold", d.tier === "Used" && (d.battery ? d.battery + "%" : "Not recorded")], ["Condition when sold", d.condition], ["Purchased", d.purchased], ["Warranty valid to", d.warranty],
         ["Customer", d.customer], ["Sold by", d.staff], ["Receipt", d.doc_id ? html`<a href="#/doc/${d.doc_id}">${d.number}</a>` : d.number]].filter((r) => r[1]).map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></article>`)}</div>`
       : html`<div class="card empty"><p>${q ? "No receipt has this device. Check every digit. If it still does not appear, this shop's records show no sale of it." : "Devices appear here once you issue a receipt for one."}</p></div>`);
   }
@@ -817,11 +817,7 @@ async function settingsPage(arg, current) {
       <div class="two">${field("phone", "Phone")}${field("email", "Email", html`type="email"`)}</div><div class="two">${field("website", "Website")}${field("tax_id", "Tax ID")}</div>
       <div><label>Logo (PNG, JPG or WebP) <input type="file" id="logo" accept="image/png,image/jpeg,image/webp"></label>
       <input type="hidden" name="logo" value="${s.logo}"><p style="margin-top:8px"><button type="button" class="quiet" id="nologo" ${!s.logo && "hidden"}>Remove logo</button></p></div></div>
-    <div class="group card"><h2>Template</h2><div class="layouts">
-      <label><input type="radio" name="layout" value="A" ${s.layout === "A" && "checked"}><svg viewBox="0 0 21 30" aria-hidden="true"><path fill="#eceae8" d="M0 0h21v30H0z"/><path fill="#8fabc1" d="M2 3h8v2H2zM2 11h17v2H2zM12 20h7v2h-7zM0 27h21v3H0z"/><path fill="#cfcecc" d="M2 14h17v1.5H2zM2 16.5h17V18H2z"/></svg>Classic</label>
-      <label><input type="radio" name="layout" value="B" ${s.layout === "B" && "checked"}><svg viewBox="0 0 21 30" aria-hidden="true"><path fill="#fff" stroke="#ddd" stroke-width=".4" d="M0 0h21v30H0z"/><path fill="#e0dbd6" d="M0 0h6.5v30H0zM8 21h11.5v3H8z"/><path fill="#555" d="M11 3h8.5v1.5H11zM8 11h11.5v.5H8zM8 18h11.5v.5H8z"/></svg>Sidebar</label></div>
-      <div class="two"><label>Accent colour <input type="color" name="accent" value="${s.accent}"></label>${field("thank_you", "Closing line", html`maxlength="40"`)}</div>
-      ${tick("paper_tint", "Tinted paper background (turn off to save ink)")}</div>
+    <div class="group card"><h2>Document</h2>${field("thank_you", "Closing line on every document", html`maxlength="40"`)}</div>
     <div class="group card"><h2>Warranty</h2><div class="two">${field("warranty_new_months", "Brand-new devices, months", html`inputmode="numeric"`)}${field("warranty_used_days", "Used devices, days", html`inputmode="numeric"`)}</div>
       <label>Terms, one per line, printed on every document <textarea name="warranty_terms" rows="11">${s.warranty_terms}</textarea></label>
       <p class="soft">Start a line with a short heading and a colon. The warranty periods are added for you. Changes apply to new documents only.</p>
@@ -847,7 +843,7 @@ async function settingsPage(arg, current) {
   let kind = "invoice", url, timer, latest = 0;
   const collect = () => {
     const v = Object.fromEntries(new FormData(form));
-    for (const k of ["paper_tint", "notify_email", "staff_can_void", "require_signature"]) v[k] = form.elements[k].checked;
+    for (const k of ["notify_email", "staff_can_void", "require_signature"]) v[k] = form.elements[k].checked;
     v.counters = { receipt: v.n_receipt, invoice: v.n_invoice };
     return v;
   };

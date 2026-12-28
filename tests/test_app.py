@@ -306,13 +306,13 @@ class AppTest(unittest.TestCase):
                        {"items": [{"description": "x", "qty": "1", "price": "1e400"}]},
                        {"customer": {"name": ""}}, {"customer": {"name": "Li 李"}},
                        {"customer": {"name": "x", "email": "bad"}}, {"type": "credit_note"}, {"request_id": "x"},
-                       {"amount_paid": "999999"}, {"layout": "C"}):
+                       {"amount_paid": "999999"}):
             status, body = self.ada.call("/api/documents", {**sale(), **change})
             self.assertEqual(status, 400, (change, body))
 
-    def test_pdf_share_link_and_layouts(self):
-        for layout in "AB":
-            doc = self.issue(self.ada, layout=layout)
+    def test_pdf_and_share_link(self):
+        for kind in ("receipt", "invoice"):
+            doc = self.issue(self.ada, kind)
             status, pdf = self.ada.call(f"/api/documents/{doc['id']}/pdf")
             self.assertTrue(pdf.startswith(b"%PDF"))
             path = doc["share_url"].replace(self.base, "")
@@ -353,7 +353,7 @@ class AppTest(unittest.TestCase):
         doc = self.issue(self.ada)
         before = self.ada.call(f"/api/documents/{doc['id']}/pdf")[1]
         for bad in ({"webhook_url": "http://x.com"}, {"currency": "ZZZ"}, {"tax_rate": "101"}, {"business_name": ""},
-                    {"accent": "red"}, {"counters": {"receipt": 1}}):
+                    {"counters": {"receipt": 1}}):
             self.assertEqual(self.owner.call("/api/settings", bad)[0], 400, bad)
         self.assertEqual(self.owner.call("/api/settings", {"address": "New address"})[0], 200)
         self.assertEqual(self.ada.call(f"/api/documents/{doc['id']}/pdf")[1], before)
@@ -405,6 +405,14 @@ class AppTest(unittest.TestCase):
         twin = phone()
         twin["items"] *= 2
         self.assertEqual(self.ada.call("/api/documents", twin)[0], 400)
+
+    def test_battery_health(self):
+        look = lambda d: self.ada.call("/api/documents", phone(device=d))
+        for given, kept in (("84", 84), ("84%", 84), ("", None)):
+            self.assertEqual(look({"battery": given})[1]["devices_full"][0]["battery"], kept)
+        self.assertIsNone(look({"battery": "84", "tier": "new"})[1]["devices_full"][0]["battery"])
+        for bad in ("0", "101", "good", "84.5", "-5"):
+            self.assertEqual(look({"battery": bad})[0], 400, bad)
 
     def test_warranty_dates(self):
         from desk.devices import warranty_until

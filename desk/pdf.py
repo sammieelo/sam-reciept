@@ -1,7 +1,7 @@
 """Print-ready A4 documents.
 
-Layout A: full-width sheet, colour bands, footer bar.
-Layout B: tinted sidebar with the logo, spacious right column.
+Every document uses the sidebar layout: tinted column with the logo, spacious right column.
+The earlier full-width layout is kept only to redraw documents that were issued with it, for example when one is voided.
 Everything is drawn from the document's own snapshot, so later settings changes never alter it.
 """
 import io
@@ -178,7 +178,10 @@ def _item_lines(s, item, name_w, full_w, size):
         ids = [f"IMEI: {d['imei']}"] if d["imei"] else []
         ids += [f"Serial number: {d['serial']}"] if d["serial"] else []
         tier = "Brand-new" if d["tier"] == "new" else "Used"
-        for row in (", ".join(ids), f"Condition: {d['condition']}",
+        battery = []
+        if d["tier"] == "used" and "battery" in d:
+            battery = [f"Battery health: {d['battery']}%" if d["battery"] else "Battery health: not recorded"]
+        for row in (", ".join(ids), *battery, f"Condition: {d['condition']}",
                     f"{tier} device, purchased {d['purchase_label']}. Warranty valid to {d['warranty_label']}."):
             info += s.wrap(row, full_w, 7.6)
     return names, info
@@ -279,7 +282,7 @@ def _tint_row(accent):
     return WHITE if lum < 0.5 else INK
 
 
-# ---------------------------------------------------------------- Layout A
+# ---------------------------------------------------------------- Earlier full-width layout
 
 def _layout_a(s, doc, logo, stamp, sign):
     b, accent = doc["business"], doc["business"]["accent"]
@@ -396,7 +399,7 @@ def _issued_by(s, doc, x, y, w):
     s.text(x, y + 37, "Scan to check this document is genuine", 8, color=SOFT, fit=w)
 
 
-# ---------------------------------------------------------------- Layout B
+# ---------------------------------------------------------------- Sidebar layout
 
 def _layout_b(s, doc, logo, stamp, sign):
     b, sw = doc["business"], 178

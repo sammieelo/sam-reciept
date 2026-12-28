@@ -288,8 +288,8 @@ def form(ctx):
                              "GROUP BY lower(customer_name)) ORDER BY id DESC LIMIT 300").fetchall()
         today = documents.today(con)
         symbol, places = CURRENCIES[s["currency"]]
-        return {**{k: s[k] for k in ("currency", "tax_rate", "tax_label", "layout", "business_name", "address", "logo",
-                                     "bank_name", "account_name", "account_number", "accent", "require_signature",
+        return {**{k: s[k] for k in ("currency", "tax_rate", "tax_label", "business_name", "address", "logo",
+                                     "bank_name", "account_name", "account_number", "require_signature",
                                      "warranty_new_months", "warranty_used_days")}, "warranty": devices.terms(s),
                 "symbol": symbol, "places": places, "methods": documents.METHODS, "today": today.isoformat(),
                 "due": (today + timedelta(days=s["due_days"])).isoformat(), "email_ready": delivery.email_ready(),
@@ -636,15 +636,7 @@ def validate_settings(con, data):
             s[key] = int(data[key])
     if "warranty_terms" in data and not s["warranty_terms"]:
         raise Problem("The warranty terms cannot be empty, because they print on every document.")
-    if "layout" in data:
-        if data["layout"] not in ("A", "B"):
-            raise Problem("Choose layout A or B.")
-        s["layout"] = data["layout"]
-    if "accent" in data:
-        if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(data["accent"])):
-            raise Problem("The accent colour is not valid.")
-        s["accent"] = data["accent"].upper()
-    for key in ("paper_tint", "staff_can_void", "notify_email", "require_signature"):
+    for key in ("staff_can_void", "notify_email", "require_signature"):
         if key in data:
             s[key] = bool(data[key])
     if "webhook_url" in data:
@@ -708,14 +700,14 @@ def preview_settings(ctx):
                  for d, q, p in (("iPhone 11", 1, 150000), ("USB-C charger", 1, 8500), ("Screen protector", 2, 1500))]
         now = datetime.now(ZoneInfo(s["timezone"])).date()
         items[0]["device"] = devices.dated({"model": "iPhone 11", "serial": "SAMPLE1234", "imei": "490154203237518", "tier": "used",
-                                            "condition": "Light scratches on the frame, screen clean"}, now, s, documents._day)
+                                            "condition": "Light scratches on the frame, screen clean", "battery": 84}, now, s, documents._day)
         subtotal = sum(i["total"] for i in items)
         tax = documents.whole(Decimal(subtotal) * Decimal(s["tax_rate"]) / 100)
         local = datetime.now(ZoneInfo(s["timezone"]))
         due = local.date() + timedelta(days=s["due_days"])
         snap = documents._snapshot(
             s, kind, local, ctx.user, {"name": "Sample customer", "address": "", "phone": "0800 000 0000", "email": ""},
-            items, s["currency"], s["layout"], subtotal=subtotal, tax_rate=s["tax_rate"], tax_label=s["tax_label"], tax=tax,
+            items, s["currency"], subtotal=subtotal, tax_rate=s["tax_rate"], tax_label=s["tax_label"], tax=tax,
             total=subtotal + tax, amount_paid=subtotal + tax if kind == "receipt" else 0, previously_paid=0, credited=0, balance=0,
             method="Bank transfer", reference="", note="", due_date=None,
             due_label=documents._day(due) if kind == "invoice" else "", parent_number="", reason="")

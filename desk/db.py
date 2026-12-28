@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS devices (
   imei TEXT NOT NULL,
   tier TEXT NOT NULL CHECK (tier IN ('new','used')),
   condition TEXT NOT NULL,
+  battery INTEGER,
   purchase_date TEXT NOT NULL,
   warranty_until TEXT NOT NULL
 );
@@ -152,7 +153,7 @@ DEFAULT_SETTINGS = {
     "bank_name": "", "account_name": "", "account_number": "", "payment_other": "",
     "currency": "NGN", "tax_rate": "0", "tax_label": "VAT", "timezone": "Africa/Lagos",
     "terms": "Payment is due within 14 days of the invoice date.", "due_days": 14,
-    "thank_you": "Thank you", "layout": "A", "accent": "#8FABC1", "paper_tint": True, "logo": "",
+    "thank_you": "Thank you", "logo": "",
     "staff_can_void": False, "require_signature": True,
     "warranty_new_months": 1, "warranty_used_days": 14, "warranty_terms": WARRANTY_TERMS, "owner_email": "", "notify_email": True, "webhook_url": "",
 }
@@ -174,6 +175,8 @@ def init():
     con = connect()
     con.execute("PRAGMA journal_mode = WAL")
     con.executescript(SCHEMA)
+    if "battery" not in [r["name"] for r in con.execute("PRAGMA table_info(devices)")]:  # databases from before this field
+        con.execute("ALTER TABLE devices ADD COLUMN battery INTEGER")
     for kind in ("invoice", "receipt", "credit_note"):
         con.execute("INSERT OR IGNORE INTO counters VALUES (?, 1)", (kind,))
     con.execute("INSERT OR IGNORE INTO settings VALUES (1, ?)", (json.dumps(DEFAULT_SETTINGS),))

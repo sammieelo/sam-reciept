@@ -18,7 +18,7 @@ PREFIX = {"invoice": "ST-INV", "receipt": "ST-RCT", "credit_note": "ST-CRN"}
 NOUN = {"invoice": "Invoice", "receipt": "Receipt", "credit_note": "Credit note"}
 METHODS = ["Cash", "Bank transfer", "Card / POS", "Mobile money", "Cheque", "Other"]
 BUSINESS_KEYS = ("business_name", "address", "phone", "email", "website", "tax_id", "bank_name", "account_name",
-                 "account_number", "payment_other", "terms", "thank_you", "accent", "paper_tint", "logo")
+                 "account_number", "payment_other", "terms", "thank_you", "logo")
 HASHED = ("type", "number", "iss_code", "share_token", "staff_id", "staff_name", "issuer_code", "customer_name",
           "customer_email", "customer_phone", "currency", "subtotal", "tax", "total", "amount_paid", "issued_at",
           "local_date", "timezone", "due_date", "parent_id", "snapshot", "pdf_sha")
@@ -205,10 +205,7 @@ def build(con, data, user, preview=False):
     if kind == "receipt" and has_device and settings["require_signature"] and not signature and not preview:
         raise Problem("The customer must sign before this receipt can be issued.")
 
-    layout = data.get("layout") or settings["layout"]
-    if layout not in ("A", "B"):
-        raise Problem("Choose layout A or B.")
-    snap = _snapshot(settings, kind, local, user, customer, items, currency, layout,
+    snap = _snapshot(settings, kind, local, user, customer, items, currency,
                      signature=signature[0] if signature else "",
                      subtotal=subtotal, tax_rate=tax_rate, tax_label=tax_label, tax=tax, total=total,
                      amount_paid=amount_paid, previously_paid=previously_paid, credited=credited, balance=balance,
@@ -239,8 +236,8 @@ def _receipt_devices(con, items, parent, data, settings, today):
     return [{**i, "device": devices.dated(i["device"], bought, settings, _day)} if "device" in i else i for i in items]
 
 
-def _snapshot(settings, kind, local, user, customer, items, currency, layout, **rest):
-    return {"type": kind, "customer": customer, "items": items, "currency": currency, "layout": layout,
+def _snapshot(settings, kind, local, user, customer, items, currency, **rest):
+    return {"type": kind, "customer": customer, "items": items, "currency": currency, "layout": "B",
             "business": {k: settings[k] for k in BUSINESS_KEYS}, "warranty": devices.terms(settings), "timezone": settings["timezone"],
             "issuer": {"name": user["name"], "code": user["issuer_code"]},
             "issued_at": local.astimezone(timezone.utc).isoformat(timespec="seconds"),
@@ -412,7 +409,7 @@ def credit(con, doc_id, data, user, ip):
     snap = _snapshot(
         settings, "credit_note", local, user, base["customer"],
         [{"description": f"Credit against {doc['number']}", "qty": "1", "price": total - tax, "total": total - tax}],
-        doc["currency"], base["layout"], subtotal=total - tax, tax_rate=base["tax_rate"], tax_label=base["tax_label"],
+        doc["currency"], subtotal=total - tax, tax_rate=base["tax_rate"], tax_label=base["tax_label"],
         tax=tax, total=total, amount_paid=0, previously_paid=0, credited=0, balance=0, method="", reference="",
         note="", due_date=None, due_label="", parent_number=doc["number"], reason=reason)
     return _commit(con, snap, doc, user, rid, ip)
@@ -616,7 +613,7 @@ def check_integrity(con):
     previous, count = "", 0
     known = {}
     for v in con.execute("SELECT * FROM devices ORDER BY id"):
-        known.setdefault(v["doc_id"], []).append([v[k] for k in ("model", "serial", "imei", "tier", "condition", "purchase_date", "warranty_until")])
+        known.setdefault(v["doc_id"], []).append([v[k] for k in ("model", "serial", "imei", "tier", "condition", "battery", "purchase_date", "warranty_until")])
     for d in con.execute("SELECT * FROM documents ORDER BY id"):
         count += 1
         if d["prev_hash"] != previous or chain_hash(previous, {k: d[k] for k in HASHED}) != d["hash"]:
@@ -624,7 +621,7 @@ def check_integrity(con):
         if hashlib.sha256(d["pdf"]).hexdigest() != d["pdf_sha"]:
             problems.append(f"The stored PDF for {d['number']} was changed.")
         snap = json.loads(d["snapshot"])
-        printed = [[i["device"][k] for k in ("model", "serial", "imei", "tier", "condition", "purchase_date", "warranty_until")]
+        printed = [[i["device"].get(k) for k in ("model", "serial", "imei", "tier", "condition", "battery", "purchase_date", "warranty_until")]
                    for i in snap["items"] if i.get("device")]
         if printed != known.pop(d["id"], []):
             problems.append(f"The device records for {d['number']} do not match the document.")

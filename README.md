@@ -28,6 +28,7 @@ Do setup on the server where you will keep using the app. QR codes already print
 
 - Every device needs a model, a condition, brand-new or used, and an IMEI or serial number.
 - An IMEI must be 15 digits and pass its check digit, which catches most typing mistakes. For a device without a valid IMEI, use the serial number.
+- For a used device, enter the battery health percentage. If it is left empty, the receipt says "not recorded".
 - The customer signs on the screen. If any detail changes after that, the signature is cleared and they sign again.
 - Selling a device that is already on an active receipt shows a warning. If staff continue, you are told and it is logged.
 - Warranty: 1 calendar month for brand-new, 14 days for used, counted from the date of purchase. Both can be changed in Settings.
