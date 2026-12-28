@@ -17,7 +17,7 @@ from .security import chain_hash
 PREFIX = {"invoice": "ST-INV", "receipt": "ST-RCT", "credit_note": "ST-CRN"}
 NOUN = {"invoice": "Invoice", "receipt": "Receipt", "credit_note": "Credit note"}
 METHODS = ["Cash", "Bank transfer", "Card / POS", "Mobile money", "Cheque", "Other"]
-BUSINESS_KEYS = ("business_name", "address", "phone", "email", "website", "tax_id", "bank_name", "account_name",
+BUSINESS_KEYS = ("business_name", "address", "phone", "email", "website", "tax_id", "cac_number", "bank_name", "account_name",
                  "account_number", "payment_other", "terms", "thank_you", "logo")
 HASHED = ("type", "number", "iss_code", "share_token", "staff_id", "staff_name", "issuer_code", "customer_name",
           "customer_email", "customer_phone", "currency", "subtotal", "tax", "total", "amount_paid", "issued_at",

@@ -355,7 +355,10 @@ class AppTest(unittest.TestCase):
         for bad in ({"webhook_url": "http://x.com"}, {"currency": "ZZZ"}, {"tax_rate": "101"}, {"business_name": ""},
                     {"counters": {"receipt": 1}}):
             self.assertEqual(self.owner.call("/api/settings", bad)[0], 400, bad)
-        self.assertEqual(self.owner.call("/api/settings", {"address": "New address"})[0], 200)
+        self.assertEqual(self.owner.call("/api/settings", {"address": "New address", "cac_number": " BN  0000000 "})[0], 200)
+        snap = json.loads(self.db().execute("SELECT snapshot FROM documents WHERE id = ?", (self.issue(self.ada)["id"],)).fetchone()[0])
+        self.assertEqual(snap["business"]["cac_number"], "BN 0000000")
+        self.assertEqual(self.owner.call("/api/settings", {"cac_number": "9" * 31})[0], 400)
         self.assertEqual(self.ada.call(f"/api/documents/{doc['id']}/pdf")[1], before)
         self.assertEqual(self.owner.call("/api/settings/logo", {"data": "PHN2Zy8+"})[0], 400)
 

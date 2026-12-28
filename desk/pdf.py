@@ -430,25 +430,28 @@ def _layout_b(s, doc, logo, stamp, sign):
             s.text(sw / 2, 160 + i * 16, ln, size, align="center", space=2.5 if size == 14 else 1.4, fit=sw - 30)
         if not full:
             return
-        y = 352
-        label(sx, y, "FROM:" if doc["type"] == "credit_note" else "PAY TO:")
-        y = s.block(sx, y + 22, [v for v in (name, b["address"], b["phone"], b["email"], b["website"],
-                    f"Tax ID: {b['tax_id']}" if b["tax_id"] else "") if v], inner, 9.3, 14.5)
+        about = [v for v in (name, b["address"], b["phone"], b["email"], b["website"],
+                             f"Tax ID: {b['tax_id']}" if b["tax_id"] else "",
+                             f"CAC Reg. No: {b['cac_number']}" if b.get("cac_number") else "") if v]
         heading, lines = _payment(doc)
         if doc["type"] == "invoice":
             heading = "PAYMENT DETAILS"
             lines = [v for v in (b["bank_name"], b["account_name"] or name, b["account_number"]) if v] if b["account_number"] else []
             lines += [b["payment_other"]] if b["payment_other"] else []
-        for title, body in ((heading, lines), ("TERMS", [b["terms"]] if doc["type"] == "invoice" and b["terms"] else []),
-                            ("NOTE", [doc["note"]] if doc.get("note") else [])):
-            body = [ln for v in body for ln in s.wrap(v, inner, 9.3)]
-            if not body:
-                continue
-            y += 24
-            if y + 20 + 14.5 * len(body) > H - 142:   # never run into the verification block
-                body = body[:max(1, int((H - 142 - y - 20) // 14.5))]
+        sections = [("FROM" if doc["type"] == "credit_note" else "PAY TO", about), (heading, lines),
+                    ("TERMS", [b["terms"]] if doc["type"] == "invoice" and b["terms"] else []),
+                    ("NOTE", [doc["note"]] if doc.get("note") else [])]
+        sections = [(title, body) for title, body in sections if body]
+        # Everything must fit between the logo and the verification block: start higher first, then use smaller type.
+        for size, lead in ((9.3, 14.5), (8.4, 12.5), (7.6, 11), (6.6, 9)):
+            tall = sum(44 + lead * sum(len(s.wrap(v, inner, size)) for v in body) for _, body in sections) - 24
+            y = min(352, H - 142 - tall)
+            if y >= 222:
+                break
+        y = max(y, 222)
+        for title, body in sections:
             label(sx, y, title + ":")
-            y = s.block(sx, y + 20, body, inner + 4, 9.3, 14.5)
+            y = s.block(sx, y + 20, body, inner, size, lead) + 24
         s.qr(sx, H - 126, 56, doc["verify_url"])
         s.text(sx, H - 57, doc["iss_code"], 7.6, "semi", fit=sw - sx - 8)
         s.text(sx, H - 46, f"Issued by {doc['issuer']['name']} ({doc['issuer']['code']})", 7, color=SOFT, fit=sw - sx - 8)

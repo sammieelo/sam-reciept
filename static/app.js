@@ -932,7 +932,7 @@ async function settingsPage(arg, current) {
   const options = (list, chosen) => list.map((v) => html`<option ${v === chosen && "selected"}>${v}</option>`);
   render(view, html`<form><div class="head"><h1>Settings</h1></div><div class="settings"><div class="cards">
     <div class="group card"><h2>Business details</h2>${field("business_name", "Business name", html`required maxlength="80"`)}${area("address", "Address")}
-      <div class="two">${field("phone", "Phone")}${field("email", "Email", html`type="email"`)}</div><div class="two">${field("website", "Website")}${field("tax_id", "Tax ID")}</div>
+      <div class="two">${field("phone", "Phone")}${field("email", "Email", html`type="email"`)}</div><div class="two">${field("website", "Website")}${field("tax_id", "Tax ID")}</div>${field("cac_number", "CAC registration number, printed on every document", html`maxlength="30" placeholder="RC or BN, then the number"`)}
       <div><label>Logo (PNG, JPG or WebP) <input type="file" id="logo" accept="image/png,image/jpeg,image/webp"></label>
       <input type="hidden" name="logo" value="${s.logo}"><p style="margin-top:8px"><button type="button" class="quiet" id="nologo" ${!s.logo && "hidden"}>Remove logo</button></p></div></div>
     <div class="group card"><h2>Document</h2>${field("thank_you", "Closing line on every document", html`maxlength="40"`)}</div>

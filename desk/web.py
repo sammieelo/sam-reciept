@@ -632,7 +632,7 @@ def new_code(ctx):
 
 # ------------------------------------------------------------ owner: settings
 
-TEXT_LIMITS = {"business_name": 80, "phone": 40, "website": 80, "tax_id": 40, "bank_name": 60, "account_name": 80,
+TEXT_LIMITS = {"business_name": 80, "phone": 40, "website": 80, "tax_id": 40, "cac_number": 30, "bank_name": 60, "account_name": 80,
                "account_number": 40, "tax_label": 12, "thank_you": 40}
 MULTILINE = {"address": 250, "payment_other": 250, "terms": 300, "warranty_terms": 1200}
 
@@ -641,7 +641,7 @@ def validate_settings(con, data):
     s = db.get_settings(con)
     for key, limit in TEXT_LIMITS.items():
         if key in data:
-            s[key] = clean(data[key], key.replace("_", " ").capitalize(), limit, key in ("business_name", "tax_label"))
+            s[key] = clean(data[key], key.replace("_", " ").capitalize().replace("Cac", "CAC"), limit, key in ("business_name", "tax_label"))
     for key, limit in MULTILINE.items():
         if key in data:
             s[key] = clean(data[key], key.replace("_", " ").capitalize(), limit, multiline=True)
