@@ -68,7 +68,7 @@ def queue(con, kind, doc_id, target, payload):
 
 
 def queue_owner_alert(con, doc, event, actor, actor_code, reason=""):
-    from .documents import NOUN, headline_amount, share_url
+    from .documents import NOUN, account_line, headline_amount, share_url
     from .money import fmt, plain
     settings = get_settings(con)
     snap = json.loads(doc["snapshot"])
@@ -86,6 +86,7 @@ def queue_owner_alert(con, doc, event, actor, actor_code, reason=""):
         "amount": plain(headline_amount(doc), doc["currency"]), "amount_label": amount,
         "timestamp": doc["issued_at"] if event == "issued" else doc["void_at"],
         "time_label": snap["time_label"] if event == "issued" else "", "reason": reason,
+        "payment": ", paid into ".join(v for v in (snap["method"], account_line(snap["account"]) if snap.get("account") else "") if v),
         "devices": named, "warning": flag, "verify_url": f"{config.BASE_URL}/v/{doc['iss_code']}",
     }
     con.execute("INSERT INTO notifications (doc_id, event, body, created_at) VALUES (?,?,?,?)",
@@ -98,7 +99,7 @@ def queue_owner_alert(con, doc, event, actor, actor_code, reason=""):
     for sub in con.execute("SELECT * FROM push_subscriptions"):
         queue(con, "push", doc["id"], sub["endpoint"], {
             "title": f"{doc['number']} {event}, {amount}", "url": f"/#/doc/{doc['id']}", "tag": f"{doc['number']}-{event}",
-            "body": "\n".join(v for v in (f"{actor} ({actor_code}) for {doc['customer_name']}", named,
+            "body": "\n".join(v for v in (f"{actor} ({actor_code}) for {doc['customer_name']}", body["payment"], named,
                                           flag, reason, f"{doc['iss_code']}, {body['time_label']}".strip(", ")) if v)[:900]})
 
 
@@ -199,6 +200,7 @@ def _send(job):
         rows = [("Document", doc["number"]), ("Staff", f"{body['staff_name']} ({body['issuer_code']})"),
                 ("Customer", body["customer"])]
         rows += [("Device", body["devices"])] if body.get("devices") else []
+        rows += [("Payment", body["payment"])] if body.get("payment") else []
         rows += [("Amount", body["amount_label"]), ("Verification code", doc["iss_code"])]
         rows += [("Check this", body["warning"])] if body.get("warning") else []
         rows += [("Issued", body["time_label"])] if body["time_label"] else []

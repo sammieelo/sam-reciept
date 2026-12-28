@@ -409,6 +409,29 @@ class AppTest(unittest.TestCase):
         twin["items"] *= 2
         self.assertEqual(self.ada.call("/api/documents", twin)[0], 400)
 
+    def test_bank_accounts_are_the_owners_to_set(self):
+        one, two = {"bank": "Test Bank", "number": "0123456789", "name": "Sammie Tech"}, {"bank": "Other Bank", "number": "9876543210", "name": "Sammie Tech"}
+        keep = lambda rows: self.owner.call("/api/settings", {"accounts": rows})
+        for bad in ([{**one, "number": "12345"}], [{**one, "bank": ""}], [one, one]):
+            self.assertEqual(keep(bad)[0], 400, bad)
+        self.assertEqual(self.ada.call("/api/settings", {"accounts": [one]})[0], 403)
+        self.assertEqual(keep([{**one, "number": "0123 456 789"}, two, {}])[0], 200)
+        try:
+            self.assertEqual([a["number"] for a in self.ada.call("/api/form")[1]["accounts"]], ["0123456789", "9876543210"])
+            sell = lambda kind="receipt", **k: self.ada.call("/api/documents", sale(kind, **k))
+            self.assertEqual(sell(method="Bank transfer")[0], 400)
+            self.assertEqual(sell("invoice")[0], 400)
+            self.assertEqual(sell(method="Bank transfer", account="5555555555")[0], 400)  # not on the list
+            self.assertEqual(sell(method="Card / POS")[1]["account"], "")
+            self.assertEqual(sell(method="Cash", account="9876543210")[1]["account"], "")
+            doc = sell(method="Bank transfer", account="9876543210")[1]
+            self.assertEqual(doc["account"], "Other Bank 9876543210, Sammie Tech")
+            alert = next(n["body"] for n in self.owner.call("/api/notifications")[1]["items"] if n["body"]["number"] == doc["number"])
+            self.assertIn("9876543210", alert["payment"])
+            self.assertEqual(sell("invoice", account="0123456789")[0], 200)
+        finally:
+            self.assertEqual(keep([])[0], 200)
+
     def test_battery_health(self):
         look = lambda d: self.ada.call("/api/documents", phone(device=d))
         for given, kept in (("84", 84), ("84%", 84), ("", None)):

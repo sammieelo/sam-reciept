@@ -17,8 +17,7 @@ from .security import chain_hash
 PREFIX = {"invoice": "ST-INV", "receipt": "ST-RCT", "credit_note": "ST-CRN"}
 NOUN = {"invoice": "Invoice", "receipt": "Receipt", "credit_note": "Credit note"}
 METHODS = ["Cash", "Bank transfer", "Card / POS", "Mobile money", "Cheque", "Other"]
-BUSINESS_KEYS = ("business_name", "address", "phone", "email", "website", "tax_id", "cac_number", "bank_name", "account_name",
-                 "account_number", "payment_other", "terms", "thank_you", "logo")
+BUSINESS_KEYS = ("business_name", "address", "phone", "email", "website", "tax_id", "cac_number", "payment_other", "terms", "thank_you", "logo")
 HASHED = ("type", "number", "iss_code", "share_token", "staff_id", "staff_name", "issuer_code", "customer_name",
           "customer_email", "customer_phone", "currency", "subtotal", "tax", "total", "amount_paid", "issued_at",
           "local_date", "timezone", "due_date", "parent_id", "snapshot", "pdf_sha")
@@ -201,6 +200,7 @@ def build(con, data, user, preview=False):
         else:
             due = local.date() + timedelta(days=settings["due_days"])
 
+    account = _account(settings, kind, method, str(data.get("account") or ""))
     has_device = any("device" in i for i in items)
     signature = devices.parse_signature(data.get("signature"), Problem)
     if kind == "receipt" and has_device and settings["require_signature"] and not signature and not preview:
@@ -210,7 +210,7 @@ def build(con, data, user, preview=False):
                      signature=signature[0] if signature else "",
                      subtotal=subtotal, tax_rate=tax_rate, tax_label=tax_label, tax=tax, total=total,
                      amount_paid=amount_paid, previously_paid=previously_paid, credited=credited, balance=balance,
-                     method=method, reference=reference, note=clean(data.get("note"), "Note", 300, multiline=True),
+                     account=account, method=method, reference=reference, note=clean(data.get("note"), "Note", 300, multiline=True),
                      due_date=due.isoformat() if due else None, due_label=_day(due) if due else "",
                      parent_number=parent["number"] if parent else "", reason="")
     repeats = devices.earlier_sales(con, snap, parent["id"] if parent else None) if kind == "receipt" else []
@@ -219,6 +219,21 @@ def build(con, data, user, preview=False):
         raise Problem(f"This {model} is already on receipt {number}. Continue only if you bought it back or took it as a trade-in.", 409)
     snap["flag"] = "Sold before on " + ", ".join(n for _, n in repeats) if repeats else ""
     return snap, parent, signature
+
+
+def _account(settings, kind, method, number):
+    """The bank account printed under Pay to. Staff choose from the owner's list and can never type one in."""
+    accounts = settings["accounts"]
+    if method == "Cash" or not accounts:
+        return None
+    if not number:
+        if kind == "invoice" or method == "Bank transfer":
+            raise Problem("Choose the account the customer pays into.")
+        return None
+    account = next((a for a in accounts if a["number"] == number), None)
+    if not account:
+        raise Problem("That account is not on the owner's list any more. Choose another one.")
+    return dict(account)
 
 
 def _receipt_devices(con, items, parent, data, settings, today):
@@ -304,10 +319,14 @@ def _commit(con, snap, parent, user, request_id, ip, signature=None):
         **({"devices": named} if named else {}), **({"warning": snap["flag"]} if snap.get("flag") else {}),
         **({"signed": "customer signature captured"} if snap.get("signature") else {}),
         "customer": doc["customer_name"], "amount": fmt(headline_amount(doc), doc["currency"]),
-        "issuance_code": code, "record": row["hash"], **({"reason": snap["reason"]} if snap["reason"] else {})},
+        "issuance_code": code, "record": row["hash"], **({"paid_into": account_line(snap["account"])} if snap.get("account") else {}), **({"reason": snap["reason"]} if snap["reason"] else {})},
         doc["number"], ip)
     delivery.queue_owner_alert(con, doc, "issued", user["name"], user["issuer_code"], snap["reason"])
     return doc
+
+
+def account_line(account):
+    return f"{account['bank']} {account['number']}, {account['name']}"
 
 
 def headline_amount(doc):
@@ -413,7 +432,7 @@ def credit(con, doc_id, data, user, ip):
         settings, "credit_note", local, user, base["customer"],
         [{"description": f"Credit against {doc['number']}", "qty": "1", "price": total - tax, "total": total - tax}],
         doc["currency"], subtotal=total - tax, tax_rate=base["tax_rate"], tax_label=base["tax_label"],
-        tax=tax, total=total, amount_paid=0, previously_paid=0, credited=0, balance=0, method="", reference="",
+        tax=tax, total=total, amount_paid=0, previously_paid=0, credited=0, balance=0, account=None, method="", reference="",
         note="", due_date=None, due_label="", parent_number=doc["number"], reason=reason)
     return _commit(con, snap, doc, user, rid, ip)
 
@@ -479,7 +498,7 @@ def detail(con, doc, user):
         "currency": cur, "balance_plain": plain(balance, cur), "has_balance": balance > 0,
         "total": fmt(doc["total"], cur), "tax": fmt(doc["tax"], cur), "due": snap["due_label"],
         "devices_full": [{**i["device"], "tier": devices.TIERS[i["device"]["tier"]]} for i in snap["items"] if i.get("device")],
-        "signed": bool(snap.get("signature")), "flag": snap.get("flag", ""), "method": snap["method"], "reference": snap["reference"], "reason": snap["reason"],
+        "signed": bool(snap.get("signature")), "flag": snap.get("flag", ""), "account": account_line(snap["account"]) if snap.get("account") else "", "method": snap["method"], "reference": snap["reference"], "reason": snap["reason"],
         "void": {"reason": doc["void_reason"], "by": doc["void_by"], "at": doc["void_at"]} if doc["status"] == "void" else None,
         "related": [summary(con, k) for k in kids], "parent": dict(parent) if parent else None,
         "history": [{**dict(h), "detail": json.loads(h["detail"])} for h in history],

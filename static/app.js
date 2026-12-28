@@ -426,7 +426,9 @@ async function issuePage(arg, current) {
           <label>Amount received, ${f.symbol} <input name="amount_paid" class="num" inputmode="decimal" placeholder="Full amount"></label></div>
           <label>Payment reference (optional) <input name="reference" maxlength="60"></label></div>
         <div class="stack" data-for="invoice" hidden><label>Due date <input name="due_date" type="date" value="${f.due}" min="${f.today}"></label>
-          <p class="soft">${f.account_number ? `Bank details on the invoice: ${f.bank_name}, ${f.account_number}` : "No bank details yet. The owner can add them in Settings."}</p></div>
+</div>
+        ${f.accounts.length > 0 ? html`<label id="into">Customer pays into <select name="account"><option value="">${f.accounts.length > 1 ? "Choose the account" : "None"}</option>${f.accounts.map((a) => html`<option value="${a.number}" ${f.accounts.length === 1 && "selected"}>${a.bank}, ${a.number}, ${a.name}</option>`)}</select></label>`
+          : html`<p class="soft" id="into">No bank accounts yet. The owner adds them in Settings, and staff choose one here.</p>`}
         <label>Note on the document (optional) <input name="note" maxlength="300"></label></div></section>
       <section class="card pad" id="sign"><div class="title"><h2>Customer signature</h2><button type="button" class="quiet" id="clear">Clear</button></div>
         <div class="terms">${f.warranty.map(([head, text]) => html`<p>${head && html`<b>${head}</b>`}${text}</p>`)}</div>
@@ -464,6 +466,7 @@ async function issuePage(arg, current) {
       render($(".hint", card), imei.length >= 15 && !imeiOk(imei) ? html`<span class="bad">This IMEI is not valid. Dial *#06# and compare every digit.</span>`
         : tier && bought ? html`Warranty valid to <b>${warrantyEnd(bought, tier, f)}</b>` : "Choose brand-new or used to set the warranty.");
     });
+    $("#into").hidden = type === "receipt" && form.method.value === "Cash";
     let list;
     const got = form.amount_paid.value.trim();
     if (invoice) {
@@ -484,6 +487,7 @@ async function issuePage(arg, current) {
   }
   function payload() {
     const v = form.elements, base = { type: kind(), request_id: requestId, note: v.note.value,
+      account: $("#into").hidden ? "" : v.account?.value || "",
       email_customer: !!v.email_customer?.checked, signature: pad.signed() ? pad.data() : "" };
     if (base.type === "receipt") Object.assign(base, { method: v.method.value, reference: v.reference.value, amount_paid: v.amount_paid.value });
     else base.due_date = v.due_date.value;
@@ -627,7 +631,7 @@ async function documentPage(id, current) {
 function drawDocument(d) {
   const c = d.customer_details, mine = me.role === "owner";
   const facts = [["Status", stateTag(d.state)], ["Customer", c.name], ["Phone", c.phone], ["Email", c.email],
-    d.type === "receipt" && ["Paid by", d.method + (d.reference ? `, ${d.reference}` : "")], d.has_balance && ["Balance due", d.balance],
+    d.type === "receipt" && ["Paid by", d.method + (d.reference ? `, ${d.reference}` : "")], d.account && [d.type === "receipt" ? "Paid into" : "Pays into", d.account], d.has_balance && ["Balance due", d.balance],
     d.type === "invoice" && ["Due", d.due], ["Issued by", `${d.staff} (${d.issuer_code})`], ["Issued", d.time], ["Verification code", d.iss_code], d.type !== "credit_note" && ["Customer signature", d.signed ? "Captured" : "Not captured"],
     d.reason && ["Reason", d.reason]].filter((r) => r && r[1]);
   const link = (x) => mine || !x.issuer_code || x.issuer_code === me.issuer_code ? html`<a href="#/doc/${x.id}">${x.number}</a>` : x.number;
@@ -942,7 +946,9 @@ async function settingsPage(arg, current) {
       ${tick("require_signature", "A customer signature is required on every device receipt")}</div>
     <div class="group card"><h2>Money</h2><div class="two"><label>Currency <select name="currency">${options(data.currencies, s.currency)}</select></label><label>Timezone <select name="timezone">${options(data.timezones, s.timezone)}</select></label></div>
       <div class="two">${field("tax_label", "Tax name", html`maxlength="12"`)}${field("tax_rate", "Tax rate, %", html`inputmode="decimal"`)}</div></div>
-    <div class="group card"><h2>Payment details on invoices</h2><div class="two">${field("bank_name", "Bank")}${field("account_number", "Account number")}</div>${field("account_name", "Account name")}
+    <div class="group card"><h2>Bank accounts</h2><p class="soft">Staff choose one of these for each transfer or invoice. It prints under Pay to. Only you can add or change them.</p>
+      <div id="accounts" class="stack"></div><p><button type="button" id="addAccount">Add an account</button></p></div>
+    <div class="group card"><h2>Invoices</h2>
       ${area("payment_other", "Other ways to pay")}${area("terms", "Terms")}${field("due_days", "Days until an invoice is due", html`inputmode="numeric"`)}</div>
     <div class="group card"><h2>Numbering</h2><p class="soft">Raise these if you are continuing from an existing book. They can never go down.</p><div class="two">
       <label>Next receipt number <input name="n_receipt" inputmode="numeric" value="${data.counters.receipt}"></label><label>Next invoice number <input name="n_invoice" inputmode="numeric" value="${data.counters.invoice}"></label></div></div>
@@ -959,8 +965,14 @@ async function settingsPage(arg, current) {
   drawPush($("#push", view));
   const form = $("form", view), frame = $("iframe", view);
   let kind = "invoice", url, timer, latest = 0;
+  const accountRow = (a = {}) => html`<div class="account item"><div class="two"><label>Bank <input data-a="bank" maxlength="60" value="${a.bank}" autocomplete="off"></label><label>Account number <input data-a="number" inputmode="numeric" maxlength="40" value="${a.number}" autocomplete="off"></label></div>
+    <label style="margin-top:12px">Account name <input data-a="name" maxlength="80" value="${a.name}" autocomplete="off"></label><button type="button" class="quiet x">Remove</button></div>`;
+  render($("#accounts"), (s.accounts.length ? s.accounts : [{}]).map(accountRow));
+  $("#addAccount").onclick = () => { $("#accounts").insertAdjacentHTML("beforeend", put(accountRow())); $("input", $("#accounts").lastElementChild).focus(); };
+  $("#accounts").onclick = (e) => { if (e.target.matches(".x")) { e.target.closest(".account").remove(); draw(); } };
   const collect = () => {
     const v = Object.fromEntries(new FormData(form));
+    v.accounts = $$(".account", form).map((row) => Object.fromEntries($$("input", row).map((i) => [i.dataset.a, i.value])));
     for (const k of ["notify_email", "staff_can_void", "require_signature"]) v[k] = form.elements[k].checked;
     v.counters = { receipt: v.n_receipt, invoice: v.n_invoice };
     return v;

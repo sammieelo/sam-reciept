@@ -244,7 +244,7 @@ def _payment(doc):
     if doc["type"] == "credit_note":
         return "REASON FOR CREDIT", [doc["reason"]]
     lines = []
-    if b["account_number"]:
+    if b.get("account_number"):
         lines += [f"Bank: {b['bank_name']}", f"Account name: {b['account_name'] or b['business_name']}",
                   f"Account number: {b['account_number']}"]
     if b["payment_other"]:
@@ -430,25 +430,31 @@ def _layout_b(s, doc, logo, stamp, sign):
             s.text(sw / 2, 160 + i * 16, ln, size, align="center", space=2.5 if size == 14 else 1.4, fit=sw - 30)
         if not full:
             return
-        about = [v for v in (name, b["address"], b["phone"], b["email"], b["website"],
-                             f"Tax ID: {b['tax_id']}" if b["tax_id"] else "",
-                             f"CAC Reg. No: {b['cac_number']}" if b.get("cac_number") else "") if v]
+        # The shop's own details sit under its name. "Pay to" is only ever the account the money goes into.
+        top = 160 + (len(lines) - 1) * 16 + 21
+        for v in (b["address"], b["phone"], b["email"], b["website"], f"Tax ID: {b['tax_id']}" if b["tax_id"] else "",
+                  f"CAC Reg. No: {b['cac_number']}" if b.get("cac_number") else ""):
+            for ln in s.wrap(v, sw - 34, 8):
+                s.text(sw / 2, top, ln, 8, color=SOFT, align="center", fit=sw - 24)
+                top += 11.5
+        account = doc.get("account")
+        if "account" not in doc and b.get("account_number"):  # issued before accounts were chosen per sale
+            account = {"bank": b["bank_name"], "number": b["account_number"], "name": b["account_name"] or name}
         heading, lines = _payment(doc)
         if doc["type"] == "invoice":
-            heading = "PAYMENT DETAILS"
-            lines = [v for v in (b["bank_name"], b["account_name"] or name, b["account_number"]) if v] if b["account_number"] else []
-            lines += [b["payment_other"]] if b["payment_other"] else []
-        sections = [("FROM" if doc["type"] == "credit_note" else "PAY TO", about), (heading, lines),
-                    ("TERMS", [b["terms"]] if doc["type"] == "invoice" and b["terms"] else []),
+            heading, lines = "OTHER WAYS TO PAY", [b["payment_other"]] if b["payment_other"] else []
+        sections = [("PAID TO" if doc["type"] == "receipt" else "PAY TO",
+                     [account["number"], account["bank"], account["name"]] if account and doc["type"] != "credit_note" else []),
+                    (heading, lines), ("TERMS", [b["terms"]] if doc["type"] == "invoice" and b["terms"] else []),
                     ("NOTE", [doc["note"]] if doc.get("note") else [])]
         sections = [(title, body) for title, body in sections if body]
         # Everything must fit between the logo and the verification block: start higher first, then use smaller type.
         for size, lead in ((9.3, 14.5), (8.4, 12.5), (7.6, 11), (6.6, 9)):
             tall = sum(44 + lead * sum(len(s.wrap(v, inner, size)) for v in body) for _, body in sections) - 24
             y = min(352, H - 142 - tall)
-            if y >= 222:
+            if y >= top + 18:
                 break
-        y = max(y, 222)
+        y = max(y, top + 18)
         for title, body in sections:
             label(sx, y, title + ":")
             y = s.block(sx, y + 20, body, inner, size, lead) + 24

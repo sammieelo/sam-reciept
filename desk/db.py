@@ -185,7 +185,7 @@ Proof of sale: The IMEI, serial number and condition recorded on the signed rece
 DEFAULT_SETTINGS = {
     "business_name": "Sammie Tech and Mobile Hub", "phone": "08165979759",
     "address": "21 Arala Street, off Airport Road\nBenin City, Edo State", "email": "", "website": "", "tax_id": "", "cac_number": "BN 3529584",
-    "bank_name": "", "account_name": "", "account_number": "", "payment_other": "",
+    "accounts": [], "payment_other": "",
     "currency": "NGN", "tax_rate": "0", "tax_label": "VAT", "timezone": "Africa/Lagos",
     "terms": "Payment is due within 14 days of the invoice date.", "due_days": 14,
     "thank_you": "Thank you", "logo": "",
@@ -245,6 +245,9 @@ def writing():
 
 def get_settings(con):
     saved = json.loads(con.execute("SELECT body FROM settings WHERE id = 1").fetchone()[0])
+    old = [saved.pop(k, "") for k in ("bank_name", "account_number", "account_name")]  # one account, before there was a list
+    if "accounts" not in saved and old[1]:
+        saved["accounts"] = [{"bank": old[0], "number": old[1], "name": old[2] or saved.get("business_name", "")}]
     return {**DEFAULT_SETTINGS, **saved}
 
 

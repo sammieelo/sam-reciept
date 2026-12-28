@@ -289,7 +289,7 @@ def form(ctx):
         today = documents.today(con)
         symbol, places = CURRENCIES[s["currency"]]
         return {**{k: s[k] for k in ("currency", "tax_rate", "tax_label", "business_name", "address", "logo",
-                                     "bank_name", "account_name", "account_number", "require_signature",
+                                     "accounts", "require_signature",
                                      "warranty_new_months", "warranty_used_days")}, "warranty": devices.terms(s), "stock": stock.available(con, s["currency"]),
                 "symbol": symbol, "places": places, "methods": documents.METHODS, "today": today.isoformat(),
                 "due": (today + timedelta(days=s["due_days"])).isoformat(), "email_ready": delivery.email_ready(),
@@ -632,8 +632,7 @@ def new_code(ctx):
 
 # ------------------------------------------------------------ owner: settings
 
-TEXT_LIMITS = {"business_name": 80, "phone": 40, "website": 80, "tax_id": 40, "cac_number": 30, "bank_name": 60, "account_name": 80,
-               "account_number": 40, "tax_label": 12, "thank_you": 40}
+TEXT_LIMITS = {"business_name": 80, "phone": 40, "website": 80, "tax_id": 40, "cac_number": 30, "tax_label": 12, "thank_you": 40}
 MULTILINE = {"address": 250, "payment_other": 250, "terms": 300, "warranty_terms": 1200}
 
 
@@ -645,6 +644,24 @@ def validate_settings(con, data):
     for key, limit in MULTILINE.items():
         if key in data:
             s[key] = clean(data[key], key.replace("_", " ").capitalize(), limit, multiline=True)
+    if "accounts" in data:
+        rows = data["accounts"] if isinstance(data["accounts"], list) else []
+        accounts = []
+        for row in rows[:20]:
+            row = row if isinstance(row, dict) else {}
+            bank, name = clean(row.get("bank"), "Bank name", 60), clean(row.get("name"), "Account name", 80)
+            number = re.sub(r"[\s-]", "", clean(row.get("number"), "Account number", 40))
+            if not (bank or name or number):
+                continue
+            if not (bank and name and number):
+                raise Problem("Each account needs a bank, an account number and an account name.")
+            if not re.fullmatch(r"[0-9]{10}" if data.get("currency", s["currency"]) == "NGN" else r"[0-9A-Z]{4,34}", number):
+                raise Problem(f"The account number for {bank} must be exactly 10 digits." if data.get("currency", s["currency"]) == "NGN"
+                              else f"The account number for {bank} is not valid.")
+            if number in [a["number"] for a in accounts]:
+                raise Problem(f"Account {number} is on the list twice.")
+            accounts.append({"bank": bank, "number": number, "name": name})
+        s["accounts"] = accounts
     for key, label in (("email", "Business email"), ("owner_email", "Owner email")):
         if key in data:
             s[key] = clean_email(data[key], label)
@@ -710,6 +727,8 @@ def save_settings(ctx):
         before = db.get_settings(con)
         after = validate_settings(con, ctx.data)
         changed = {k: {"from": before[k], "to": after[k]} for k in after if after[k] != before[k]}
+        if "accounts" in changed:
+            changed["accounts"] = {k: "; ".join(documents.account_line(a) for a in v) or "none" for k, v in changed["accounts"].items()}
         for k in ("logo", "webhook_url"):
             if k in changed:
                 changed[k] = "changed"
@@ -748,6 +767,7 @@ def preview_settings(ctx):
             s, kind, local, ctx.user, {"name": "Sample customer", "address": "", "phone": "0800 000 0000", "email": ""},
             items, s["currency"], subtotal=subtotal, tax_rate=s["tax_rate"], tax_label=s["tax_label"], tax=tax,
             total=subtotal + tax, amount_paid=subtotal + tax if kind == "receipt" else 0, previously_paid=0, credited=0, balance=0,
+            account=s["accounts"][0] if s["accounts"] else {"bank": "Your bank", "number": "0000000000", "name": s["business_name"]},
             method="Bank transfer", reference="", note="", due_date=None,
             due_label=documents._day(due) if kind == "invoice" else "", parent_number="", reason="")
         return Response(documents.render_preview(con, snap), media_type="application/pdf")

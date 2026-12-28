@@ -49,6 +49,12 @@ not the phone you sold. Staff can look up any device by its full number, but onl
 - Staff can register and restock. Only the owner can change a price or remove an item, and removing needs a reason.
 - A returned phone does not go back by itself after a credit note. Register it again when it is ready to sell.
 
+## Bank accounts
+
+- The owner adds the shop's accounts in Settings. For each transfer or invoice, staff choose which one the customer pays into. They cannot type one in.
+- The chosen account prints under Pay to on an invoice and Paid to on a receipt. Cash sales show no account.
+- Your alerts say which account was used, so you can check that the money arrived.
+
 ## Alerts and sending
 
 - **Email:** fill in the `SMTP_` lines in `.env`, restart, then use "Send a test email" in Settings.
