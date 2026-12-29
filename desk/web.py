@@ -10,8 +10,6 @@ import json
 import logging
 import re
 import secrets
-import time
-from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import urlsplit
@@ -24,41 +22,18 @@ from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import config, db, delivery, devices, documents, push, security, stock
+from . import config, db, delivery, devices, documents, limits, push, security, stock
 from .documents import Problem, clean, clean_email
 from .money import CURRENCIES, decimal
 
 log = logging.getLogger("desk")
 STATIC = config.ROOT / "static"
 COOKIE = "__Host-desk" if config.IS_HTTPS else "desk"
-MAX_BODY = 3 * 1024 * 1024
+MAX_BODY, MAX_PUBLIC_BODY = 3 * 1024 * 1024, 32 * 1024
 SETUP_FILE = config.DATA_DIR / "setup.key"
 routes = []
 
 
-class Throttle:
-    """Counts recent events per key in memory."""
-
-    def __init__(self, limit, seconds):
-        self.limit, self.seconds, self.hits = limit, seconds, defaultdict(deque)
-
-    def _trim(self, key):
-        q, edge = self.hits[key], time.monotonic() - self.seconds
-        while q and q[0] < edge:
-            q.popleft()
-        return q
-
-    def blocked(self, key):
-        return len(self._trim(key)) >= self.limit
-
-    def add(self, key):
-        if len(self.hits) > 20000:
-            self.hits.clear()
-        self._trim(key).append(time.monotonic())
-
-
-login_fails = Throttle(10, 15 * 60)
-lookups = Throttle(30, 10 * 60)
 MAX_PIN_FAILS, LOCK_MINUTES = 5, 15
 
 
@@ -67,49 +42,64 @@ class Context:
 
 
 def client_ip(request):
+    if config.TRUST_PROXY and config.CLIENT_IP_HEADER:
+        given = request.headers.get(config.CLIENT_IP_HEADER, "").strip()[:64]
+        if given:
+            return limits.network(given)
     if config.TRUST_PROXY:
         forwarded = request.headers.get("x-forwarded-for", "")
         if forwarded:
-            return forwarded.split(",")[-1].strip()[:64]
-    return request.client.host if request.client else ""
+            return limits.network(forwarded.split(",")[-1].strip()[:64])
+    return limits.network(request.client.host) if request.client else ""
 
 
-def session_user(token):
+def session_user(token, active=True):
+    """active=False looks without counting as activity, so an open tab alone cannot keep someone signed in."""
     if not token:
         return None
     hashed = security.token_hash(token)
     with db.reading() as con:
-        row = con.execute("SELECT u.*, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id "
+        row = con.execute("SELECT u.*, s.last_seen, s.created_at started FROM sessions s JOIN users u ON u.id = s.user_id "
                           "WHERE s.token_hash = ?", (hashed,)).fetchone()
         if not row or not row["active"]:
             return None
-        idle = datetime.now(timezone.utc) - datetime.fromisoformat(row["last_seen"])
-        if idle > timedelta(hours=config.SESSION_IDLE_HOURS):
+        now = datetime.now(timezone.utc)
+        idle = now - datetime.fromisoformat(row["last_seen"])
+        if idle > timedelta(hours=config.SESSION_IDLE_HOURS) or now - datetime.fromisoformat(row["started"]) > timedelta(days=config.SESSION_MAX_DAYS):
             con.execute("DELETE FROM sessions WHERE token_hash = ?", (hashed,))
             return None
-        if idle > timedelta(minutes=2):
+        if active and idle > timedelta(minutes=2):
             con.execute("UPDATE sessions SET last_seen = ? WHERE token_hash = ?", (db.now(), hashed))
         return dict(row)
 
 
-async def read_json(request):
+async def read_json(request, most):
     size, chunks = 0, []
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > MAX_BODY:
-            raise Problem("That is too large to upload.", 413)
-        chunks.append(chunk)
+    try:
+        async with asyncio.timeout(60):  # a body sent a drip at a time cannot hold a connection open
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > most:
+                    raise Problem("That is too large to upload.", 413)
+                chunks.append(chunk)
+    except TimeoutError:
+        raise Problem("The upload took too long. Check your internet and try again.", 408)
     try:
         data = json.loads(b"".join(chunks) or b"{}")
-    except ValueError:
+    except (ValueError, RecursionError):
         raise Problem("The request could not be read.")
     if not isinstance(data, dict):
         raise Problem("The request could not be read.")
     return data
 
 
-def route(path, method="GET", role="staff"):
-    """role: 'public', 'staff' (anyone signed in) or 'owner'."""
+def slow_down(allowed):
+    if not allowed:
+        raise Problem("Too many requests in a short time. Wait a minute and try again.", 429)
+
+
+def route(path, method="GET", role="staff", limit=None):
+    """role: 'public', 'staff' (anyone signed in) or 'owner'. limit: an extra limit from limits.NAMED."""
 
     def wrap(fn):
         async def endpoint(request):
@@ -123,16 +113,22 @@ def route(path, method="GET", role="staff"):
                     if (request.headers.get("x-desk") != "1"
                             or not request.headers.get("content-type", "").startswith("application/json")):
                         raise Problem("This request was blocked.", 403)
-                    ctx.data = await read_json(request)
                 ctx.user = await run_in_threadpool(session_user, ctx.token)
+                slow_down(limits.signed_in.take(ctx.user["id"]) if ctx.user else limits.visitors.take(ctx.ip))
                 if role != "public" and not ctx.user:
                     raise Problem("Sign in to continue.", 401)
                 if role == "owner" and ctx.user["role"] != "owner":
                     raise Problem("Only the owner can do this.", 403)
+                if ctx.user and method != "GET":
+                    slow_down(limits.changes.take(ctx.user["id"]))
+                if limit:
+                    slow_down(limits.NAMED[limit].take(ctx.user["id"]))
+                if method != "GET":  # read only once we know who is asking
+                    ctx.data = await read_json(request, MAX_BODY if ctx.user else MAX_PUBLIC_BODY)
                 result = await run_in_threadpool(fn, ctx)
                 return result if isinstance(result, Response) else JSONResponse(result)
             except Problem as e:
-                return JSONResponse({"error": str(e)}, e.status)
+                return JSONResponse({"error": str(e)}, e.status, {"Retry-After": "60"} if e.status == 429 else None)
             except Exception:
                 log.exception("%s %s failed", method, path)
                 return JSONResponse({"error": "Something went wrong on the server. Nothing was saved."}, 500)
@@ -162,14 +158,16 @@ def public_user(user):
 def start_session(con, user_id):
     token = secrets.token_urlsafe(32)
     edge = datetime.now(timezone.utc) - timedelta(hours=config.SESSION_IDLE_HOURS)
-    con.execute("DELETE FROM sessions WHERE last_seen < ?", (edge.isoformat(timespec="milliseconds"),))
+    oldest = datetime.now(timezone.utc) - timedelta(days=config.SESSION_MAX_DAYS)
+    con.execute("DELETE FROM sessions WHERE last_seen < ? OR created_at < ?",
+                (edge.isoformat(timespec="milliseconds"), oldest.isoformat(timespec="milliseconds")))
     con.execute("INSERT INTO sessions VALUES (?,?,?,?)", (security.token_hash(token), user_id, db.now(), db.now()))
     return token
 
 
 def with_cookie(body, token):
     res = JSONResponse(body)
-    res.set_cookie(COOKIE, token, httponly=True, samesite="lax", secure=config.IS_HTTPS, path="/")
+    res.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=config.IS_HTTPS, path="/")
     return res
 
 
@@ -177,6 +175,8 @@ def check_passcode(value):
     value = str(value or "")
     if not 8 <= len(value) <= 100:
         raise Problem("The owner passcode must be at least 8 characters.")
+    if security.too_simple(value):
+        raise Problem("That passcode is too easy to guess. Mix words and numbers only you would know.")
     return value
 
 
@@ -184,6 +184,8 @@ def check_pin(value):
     value = str(value or "").strip()
     if value and not re.fullmatch(r"\d{4,8}", value):
         raise Problem("A PIN is 4 to 8 digits.")
+    if value and security.too_simple(value):
+        raise Problem("That PIN is too easy to guess. Avoid ones like 1111 or 1234.")
     return value
 
 
@@ -201,11 +203,11 @@ def session(ctx):
 
 @route("/api/setup", "POST", "public")
 def setup(ctx):
-    if login_fails.blocked(ctx.ip):
+    if not limits.sign_in.take(ctx.ip):
         raise Problem("Too many attempts. Wait 15 minutes and try again.", 429)
     if not secrets.compare_digest(str(ctx.data.get("key", "")).encode(), setup_key().encode()):
-        login_fails.add(ctx.ip)
         raise Problem("The setup key does not match the one shown where the server is running.", 403)
+    limits.sign_in.give_back(ctx.ip)
     passcode = check_passcode(ctx.data.get("passcode"))
     name = clean(ctx.data.get("owner_name"), "Your name", 60, True)
     code = security.new_login_code()
@@ -234,7 +236,7 @@ def add_user(con, name, role, issuer_code, code, pin):
 
 @route("/api/login", "POST", "public")
 def login(ctx):
-    if login_fails.blocked(ctx.ip):
+    if not limits.sign_in.take(ctx.ip):  # counted before checking, and given back if it was right
         raise Problem("Too many attempts from this connection. Wait 15 minutes and try again.", 429)
     code, pin = security.normalise_code(ctx.data.get("code")), str(ctx.data.get("pin") or "")[:100]
     with db.reading() as con:
@@ -245,10 +247,17 @@ def login(ctx):
     if user and not user["pin_hash"]:
         pin_ok = True
     known = bool(user and code_ok and user["active"])
-    locked = known and user["locked_until"] and user["locked_until"] > db.now()
-    if not known or locked or not pin_ok:
-        login_fails.add(ctx.ip)
-        with db.writing() as con:
+    token = None
+    with db.writing() as con:
+        if known:  # read again under the lock, so tries sent all at once cannot outrun the pause
+            user = con.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+            known = bool(user["active"])
+        locked = known and user["locked_until"] and user["locked_until"] > db.now()
+        if known and pin_ok and not locked:
+            con.execute("UPDATE users SET fails = 0, locked_until = NULL, last_login = ? WHERE id = ?", (db.now(), user["id"]))
+            token = start_session(con, user["id"])
+            db.audit(con, user, "Signed in", ip=ctx.ip)
+        else:
             if known and not locked:
                 fails = con.execute("SELECT fails FROM users WHERE id = ?", (user["id"],)).fetchone()[0] + 1
                 until = None
@@ -258,21 +267,19 @@ def login(ctx):
                 con.execute("UPDATE users SET fails = ?, locked_until = ? WHERE id = ?", (fails, until, user["id"]))
                 locked = bool(until)
             db.audit(con, user if known else None, "Sign-in failed", {"locked": bool(locked)}, ip=ctx.ip)
+    if not token:
         if known and locked:
             raise Problem(f"Sign-in for this account is paused after several wrong tries. Wait {LOCK_MINUTES} minutes, then try again.", 401)
         raise Problem("That code and PIN do not match an active account. After several wrong tries, "
                       f"sign-in pauses for {LOCK_MINUTES} minutes.", 401)
-    with db.writing() as con:
-        con.execute("UPDATE users SET fails = 0, locked_until = NULL, last_login = ? WHERE id = ?", (db.now(), user["id"]))
-        token = start_session(con, user["id"])
-        db.audit(con, user, "Signed in", ip=ctx.ip)
+    limits.sign_in.give_back(ctx.ip)
     return with_cookie({"user": public_user(user)}, token)
 
 
 @route("/api/enter", "POST", "public")
 def enter(ctx):
     """Signs the owner in from the one-time link that owner-login makes on the computer itself."""
-    if login_fails.blocked(ctx.ip):
+    if not limits.sign_in.take(ctx.ip):
         raise Problem("Too many attempts from this connection. Wait 15 minutes and try again.", 429)
     hashed = security.token_hash(str(ctx.data.get("token") or ""))
     with db.writing() as con:
@@ -283,8 +290,8 @@ def enter(ctx):
             token = start_session(con, user["id"])
             db.audit(con, user, "Signed in", {"with": "owner-login on the computer"}, ip=ctx.ip)
     if not user:
-        login_fails.add(ctx.ip)
         raise Problem("This sign-in link has been used or has expired. Double-click owner-login again.", 401)
+    limits.sign_in.give_back(ctx.ip)
     return with_cookie({"user": public_user(user)}, token)
 
 
@@ -294,7 +301,7 @@ def logout(ctx):
         con.execute("DELETE FROM sessions WHERE token_hash = ?", (security.token_hash(ctx.token),))
         db.audit(con, ctx.user, "Signed out", ip=ctx.ip)
     res = JSONResponse({})
-    res.delete_cookie(COOKIE, path="/", secure=config.IS_HTTPS, httponly=True, samesite="lax")
+    res.delete_cookie(COOKIE, path="/", secure=config.IS_HTTPS, httponly=True, samesite="strict")
     return res
 
 
@@ -324,7 +331,7 @@ def list_documents(ctx):
         return documents.search(con, ctx.user, ctx.query)
 
 
-@route("/api/documents", "POST")
+@route("/api/documents", "POST", limit="pdf")
 def issue_document(ctx):
     with db.writing() as con:
         doc = documents.issue(con, ctx.data, ctx.user, ctx.ip)
@@ -333,7 +340,7 @@ def issue_document(ctx):
     return out
 
 
-@route("/api/documents/preview", "POST")
+@route("/api/documents/preview", "POST", limit="pdf")
 def preview_document(ctx):
     with db.reading() as con:
         return Response(documents.preview(con, ctx.data, ctx.user), media_type="application/pdf")
@@ -373,7 +380,7 @@ def credit_document(ctx):
     return out
 
 
-@route("/api/documents/{id:int}/email", "POST")
+@route("/api/documents/{id:int}/email", "POST", limit="email")
 def email_document(ctx):
     if not delivery.email_ready():
         raise Problem("Email is not set up on the server yet. Use the share link for now.")
@@ -463,7 +470,7 @@ def push_unsubscribe(ctx):
     return {}
 
 
-@route("/api/export.csv", role="owner")
+@route("/api/export.csv", role="owner", limit="heavy")
 def export(ctx):
     from .money import plain
     with db.reading() as con:
@@ -513,7 +520,7 @@ def audit_log(ctx):
     return {"rows": out, "count": count, "page": page, "pages": max(1, -(-count // 60))}
 
 
-@route("/api/integrity", "POST", "owner")
+@route("/api/integrity", "POST", "owner", "heavy")
 def integrity(ctx):
     with db.reading() as con:
         con.execute("BEGIN")
@@ -545,6 +552,8 @@ async def events(request):
     user = await run_in_threadpool(session_user, token)
     if not user or user["role"] != "owner":
         return JSONResponse({"error": "Only the owner can do this."}, 403)
+    if len(delivery.hub.queues) >= 20:
+        return JSONResponse({"error": "Too many open screens. Close some and try again."}, 429)
 
     async def stream():
         q = delivery.hub.subscribe()
@@ -555,7 +564,7 @@ async def events(request):
                     await asyncio.wait_for(q.get(), 20)
                     yield "event: alert\ndata: new\n\n"
                 except asyncio.TimeoutError:
-                    if not await run_in_threadpool(session_user, token):
+                    if not await run_in_threadpool(session_user, token, False):
                         return
                     yield ": still here\n\n"
         finally:
@@ -601,9 +610,11 @@ def create_staff(ctx):
 
 
 def need_owner_passcode(ctx):
-    if login_fails.blocked(ctx.ip) or not security.check_secret(str(ctx.data.get("current") or ""), ctx.user["pin_hash"]):
-        login_fails.add(ctx.ip)
+    if not limits.owner_passcode.take(ctx.user["id"]):
+        raise Problem("Too many wrong tries. Wait 15 minutes, then try again.", 429)
+    if not security.check_secret(str(ctx.data.get("current") or "")[:100], ctx.user["pin_hash"]):
         raise Problem("The current passcode is not right.", 403)
+    limits.owner_passcode.give_back(ctx.user["id"])
 
 
 @route("/api/staff/{id:int}", "POST", "owner")
@@ -712,6 +723,8 @@ def validate_settings(con, data):
             parts = urlsplit(url)
             if parts.scheme != "https" or not parts.hostname or len(url) > 500 or not url.isascii() or re.search(r"\s", url):
                 raise Problem("The webhook address must start with https://")
+            if not delivery.may_call(parts.hostname, resolve=False):
+                raise Problem("The webhook address must be a public website, not a private network.")
         s["webhook_url"] = url
     if "logo" in data:
         logo = str(data["logo"] or "")
@@ -800,7 +813,7 @@ def save_settings(ctx):
     return {"changed": len(changed)}
 
 
-@route("/api/settings/preview", "POST", "owner")
+@route("/api/settings/preview", "POST", "owner", "pdf")
 def preview_settings(ctx):
     """A sample document drawn with settings that have not been saved yet."""
     with db.reading() as con:
@@ -826,7 +839,7 @@ def preview_settings(ctx):
         return Response(documents.render_preview(con, snap), media_type="application/pdf")
 
 
-@route("/api/settings/logo", "POST", "owner")
+@route("/api/settings/logo", "POST", "owner", "upload")
 def upload_logo(ctx):
     try:
         raw = base64.b64decode(str(ctx.data.get("data", "")), validate=True)
@@ -845,7 +858,7 @@ def upload_logo(ctx):
     return {"logo": sha}
 
 
-@route("/api/settings/test-email", "POST", "owner")
+@route("/api/settings/test-email", "POST", "owner", "test_email")
 def test_email(ctx):
     if not delivery.email_ready():
         raise Problem("Email is not set up yet. Add the SMTP details to the .env file and restart.")
@@ -873,9 +886,8 @@ def logo(ctx):
 
 @route("/api/verify/{code}", role="public")
 def verify(ctx):
-    if lookups.blocked(ctx.ip):
+    if not limits.code_checks.take(ctx.ip):
         raise Problem("Too many checks from this connection. Wait 10 minutes and try again.", 429)
-    lookups.add(ctx.ip)
     with db.reading() as con:
         found = documents.public_view(con, ctx.path["code"])
         name = db.get_settings(con)["business_name"]
@@ -913,6 +925,9 @@ class SecurityHeaders:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        # No real address here has these. On Windows a colon can reach hidden file streams (CVE-2026-152758),
+        # and a trailing newline can match the wrong route (CVE-2026-155940).
+        odd = any(c in ":\\" or ord(c) < 32 for c in scope["path"])
 
         async def wrapped(message):
             if message["type"] == "http.response.start":
@@ -924,6 +939,8 @@ class SecurityHeaders:
                         b"manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'",
                     b"x-content-type-options": b"nosniff", b"referrer-policy": b"no-referrer",
                     b"x-frame-options": b"SAMEORIGIN", b"x-robots-tag": b"noindex, nofollow",
+                    b"permissions-policy": b"camera=(self), microphone=(), geolocation=(), payment=(), usb=()",
+                    b"cross-origin-opener-policy": b"same-origin", b"cross-origin-resource-policy": b"same-origin",
                     b"cache-control": b"no-cache" if scope["path"].startswith("/static") else b"no-store",
                 }
                 if config.IS_HTTPS:
@@ -931,7 +948,7 @@ class SecurityHeaders:
                 headers.extend((k, v) for k, v in extra.items() if k not in names)
             await send(message)
 
-        await self.app(scope, receive, wrapped)
+        await (JSONResponse({"error": "Not found."}, 404) if odd else self.app)(scope, receive, wrapped)
 
 
 @contextlib.asynccontextmanager

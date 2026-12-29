@@ -35,4 +35,4 @@ if __name__ == "__main__":
         threading.Thread(target=open_browser, daemon=True).start()
     # One process only: live alerts and sign-in limits are held in memory.
     uvicorn.run(app, host=config.HOST, port=config.PORT, workers=1, log_level="warning",
-                proxy_headers=False, server_header=False, timeout_graceful_shutdown=3)
+                proxy_headers=False, server_header=False, limit_concurrency=300, timeout_keep_alive=15, timeout_graceful_shutdown=3)

@@ -5,9 +5,11 @@ background thread. If the mail server or webhook is down, they are retried inste
 """
 import asyncio
 import html
+import ipaddress
 import json
 import logging
 import smtplib
+import socket
 import ssl
 import threading
 import urllib.error
@@ -15,6 +17,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
+from urllib.parse import urlsplit
 
 from . import config, devices, push
 from .db import get_settings, now, reading, writing
@@ -157,6 +160,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def may_call(host, resolve=True):
+    """False for this computer and private networks, so alerts cannot be pointed at things behind the firewall."""
+    if config.ALLOW_LOCAL_WEBHOOK:
+        return True
+    try:
+        found = [host.strip("[]")] if not resolve else [r[4][0] for r in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
+        return all(ipaddress.ip_address(a.split("%")[0]).is_global for a in found)
+    except ValueError:  # a name, not an address
+        return "." in host and not host.lower().rstrip(".").endswith((".localhost", ".local", ".internal"))
+
+
 def _send_push(endpoint, body):
     with reading() as con:
         sub = con.execute("SELECT * FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).fetchone()
@@ -182,6 +196,8 @@ def _send(job):
     body = json.loads(job["payload"])
     name = settings["business_name"]
     if job["kind"] == "webhook":
+        if not may_call(urlsplit(job["target"]).hostname or ""):
+            raise RuntimeError("The webhook address leads to a private network, so nothing was sent.")
         raw = json.dumps(body, ensure_ascii=False).encode()
         req = urllib.request.Request(job["target"], raw, {
             "Content-Type": "application/json", "User-Agent": "ReceiptDesk/1",

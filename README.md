@@ -97,3 +97,10 @@ If you already used the earlier version, copy its `data` folder into this one be
 - Submission to a tax authority's e-invoicing system. Ask your accountant whether your business must use one.
 
 The Montserrat font is included under the SIL Open Font License (`desk/fonts/OFL.txt`).
+
+## Security
+
+- **Sign-in:** 10 wrong tries from one connection, or 5 on one account, pause sign-in for 15 minutes. Easy PINs and passcodes are refused. Everyone signs in again after 12 idle hours or 14 days.
+- **Rate limits** (`desk/limits.py`): 300 requests and 90 changes a minute per person, 40 PDFs a minute, 60 customer emails an hour, and 240 requests a minute for each connection that is not signed in. Counters are held in memory, so run one process only.
+- **Behind a host that uses Cloudflare, such as Render:** set `TRUST_PROXY=1` and `CLIENT_IP_HEADER=cf-connecting-ip`, or everyone shares one limit. Leave both unset when nothing sits in front of the app.
+- **Known and handled:** the installed Starlette has published flaws in its file serving on Windows (CVE-2026-152758) and route matching (CVE-2026-155940). The app refuses the addresses they rely on. Move to 1.11.2 or later once the tests have been run against it.

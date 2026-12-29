@@ -4,6 +4,7 @@ import secrets
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+os.umask(0o077)  # records and keys are readable only by the account that runs the app
 
 
 def _load_env_file():
@@ -37,6 +38,8 @@ PORT = int(os.environ.get("PORT", "8000"))
 BASE_URL = (os.environ.get("BASE_URL") or f"http://localhost:{PORT}").rstrip("/")
 IS_HTTPS = BASE_URL.startswith("https://")
 TRUST_PROXY = _flag("TRUST_PROXY")
+# Hosts behind Cloudflare, such as Render, put the visitor's real address in CF-Connecting-IP.
+CLIENT_IP_HEADER = os.environ.get("CLIENT_IP_HEADER", "").strip().lower()
 
 SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
 SMTP_PORT = int(os.environ.get("SMTP_PORT") or 587)
@@ -47,6 +50,8 @@ SMTP_FROM = os.environ.get("SMTP_FROM", "").strip() or SMTP_USER
 SMTP_SECURITY = (os.environ.get("SMTP_SECURITY") or ("ssl" if SMTP_PORT == 465 else "starttls")).lower()
 
 SESSION_IDLE_HOURS = float(os.environ.get("SESSION_IDLE_HOURS") or 12)
+SESSION_MAX_DAYS = float(os.environ.get("SESSION_MAX_DAYS") or 14)  # then sign in again, however active
+ALLOW_LOCAL_WEBHOOK = _flag("ALLOW_LOCAL_WEBHOOK")  # for the automated tests
 
 
 def _secret_key():

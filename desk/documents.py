@@ -303,8 +303,8 @@ def _commit(con, snap, parent, user, request_id, ip, signature=None):
     con.execute("UPDATE counters SET next = next + 1 WHERE type = ?", (kind,))
     snap["number"] = f"{PREFIX[kind]}-{seq:06d}"
     stem = f"ISS-{user['issuer_code'].replace('-', '')}-{snap['local_date'].replace('-', '')}-"
-    for attempt in range(60):  # 4 characters; lengthen in the unlikely event a day's codes run short
-        code = stem + secrets.token_hex(2 if attempt < 40 else 4).upper()
+    for attempt in range(60):  # 6 characters, 16 million a day per person, so codes cannot be found by guessing
+        code = stem + secrets.token_hex(3 if attempt < 40 else 4).upper()
         if not con.execute("SELECT 1 FROM documents WHERE iss_code = ?", (code,)).fetchone():
             break
     snap["iss_code"], snap["verify_url"] = code, f"{config.BASE_URL}/v/{code}"

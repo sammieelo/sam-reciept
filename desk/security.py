@@ -44,6 +44,14 @@ def check_secret(value, stored):
 DUMMY_HASH = hash_secret("not-a-real-code")
 
 
+def too_simple(value):
+    """The PINs and passcodes people try first: 1111, 1234, 9876, password1."""
+    low = value.lower()
+    steps = {ord(b) - ord(a) for a, b in zip(low, low[1:])}
+    return (len(set(low)) == 1 or steps in ({1}, {-1}) or len(low) >= 8 and (len(set(low)) < 4 or low[:4] * (len(low) // 4) == low)
+            or any(low.startswith(w) and len(low) - len(w) <= 4 for w in ("password", "passcode", "qwerty", "sammie", "sammietech", "iloveyou", "12345678")))
+
+
 def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 

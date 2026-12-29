@@ -23,6 +23,8 @@ def ask_passcode():
         first = input("  New passcode:       ").strip()
         if len(first) < 8:
             print("  That is too short. It needs 8 or more.\n")
+        elif security.too_simple(first):
+            print("  That is too easy to guess. Mix words and numbers only you would know.\n")
         elif input("  Type it once more:  ").strip() != first:
             print("  Those two were not the same. Try again.\n")
         else:

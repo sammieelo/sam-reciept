@@ -136,7 +136,8 @@ class AppTest(unittest.TestCase):
         cls.base = f"http://127.0.0.1:{port}"
         cls.env = {**os.environ, "DATA_DIR": cls.tmp.name, "PORT": str(port), "HOST": "127.0.0.1", "BASE_URL": cls.base,
                    "SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(smtp), "SMTP_SECURITY": "none", "SMTP_FROM": "desk@example.com",
-                   "SMTP_USER": "", "no_proxy": "127.0.0.1", "PYTHONUNBUFFERED": "1", "TRUST_PROXY": "1"}
+                   "SMTP_USER": "", "no_proxy": "127.0.0.1", "PYTHONUNBUFFERED": "1", "TRUST_PROXY": "1",
+                   "RATE_SCALE": "50", "ALLOW_LOCAL_WEBHOOK": "1"}
         cls.proc = subprocess.Popen([sys.executable, "run.py"], cwd=ROOT, env=cls.env, stdout=subprocess.DEVNULL)
         cls.owner = Client(cls.base)
 
@@ -183,7 +184,7 @@ class AppTest(unittest.TestCase):
         a, b = self.issue(self.ada), self.issue(self.ada)
         self.assertEqual(int(b["number"][7:]), int(a["number"][7:]) + 1)
         self.assertRegex(a["number"], r"^ST-RCT-\d{6}$")
-        self.assertRegex(a["iss_code"], r"^ISS-ST01-\d{8}-[0-9A-F]{4}$")
+        self.assertRegex(a["iss_code"], r"^ISS-ST01-\d{8}-[0-9A-F]{6}$")
         # 1.5 x 1000.33 = 1500.495 -> 1500.50; + 750 = 2250.50; 7.5% = 168.79
         self.assertEqual((a["total"], a["tax"]), ("₦2,419.29", "₦168.79"))
         self.assertIn("WAT (UTC+01:00)", a["time"])
@@ -242,6 +243,69 @@ class AppTest(unittest.TestCase):
     def test_guessing_is_throttled_and_header_cannot_be_forged(self):
         seen = [Client(self.base).call("/api/login", {"code": f"AAAA{i:04d}"}, {"x-forwarded-for": f"1.2.3.{i}, 10.9.9.9"})[0] for i in range(11)]
         self.assertEqual(seen[-1], 429)
+
+    def test_guesses_sent_all_at_once_are_still_limited(self):
+        from concurrent.futures import ThreadPoolExecutor
+        _, _, code = self.hire("Burst", "ST-91", "8264")
+        go = lambda i: Client(self.base).call("/api/login", {"code": code, "pin": f"{5000 + i}"}, {"x-forwarded-for": "10.77.0.1"})[0]
+        with ThreadPoolExecutor(30) as pool:
+            seen = list(pool.map(go, range(30)))
+        self.assertEqual((seen.count(401), seen.count(429)), (10, 20))
+        self.assertEqual(Client(self.base).call("/api/login", {"code": code, "pin": "8264"}, {"x-forwarded-for": "10.77.0.2"})[0], 401)
+
+    def test_right_sign_ins_do_not_use_up_the_limit(self):
+        for _ in range(15):
+            self.assertEqual(Client(self.base).call("/api/login", {"code": self.ben_code}, {"x-forwarded-for": "10.78.0.1"})[0], 200)
+
+    def test_owner_passcode_guesses_from_an_open_screen(self):
+        me = self.owner.call("/api/session")[1]["user"]["id"]
+        seen = [self.owner.call(f"/api/staff/{me}/code", {"current": f"wrong-{i}"})[0] for i in range(6)]
+        self.assertEqual(seen, [403] * 5 + [429])
+
+    def test_easy_pins_are_refused(self):
+        for pin in ("1111", "1234", "9876", "00000000"):
+            self.assertEqual(self.owner.call("/api/staff", {"name": "X", "issuer_code": "ST-95", "pin": pin})[0], 400, pin)
+        from desk import security
+        for weak in ("password1", "12345678", "aaaaaaaa", "abababab", "Sammie123"):
+            self.assertTrue(security.too_simple(weak), weak)
+        for fine in ("long-passcode", "fresh-pass-1", "2468", "1357", "mango7river"):
+            self.assertFalse(security.too_simple(fine), fine)
+
+    def test_sessions_end_even_when_active(self):
+        c, uid, _ = self.hire("Old Session", "ST-92", "")
+        self.assertEqual(c.call("/api/documents")[0], 200)
+        self.db().execute("UPDATE sessions SET created_at = '2020-01-01T00:00:00.000+00:00' WHERE user_id = ?", (uid,))
+        self.assertEqual(c.call("/api/documents")[0], 401)
+
+    def test_strangers_cannot_send_large_bodies_or_odd_paths(self):
+        big = {"code": "x" * 40000}
+        self.assertEqual(Client(self.base).call("/api/login", big, {"x-forwarded-for": "10.79.0.1"})[0], 413)
+        self.assertEqual(Client(self.base).call("/api/documents", big)[0], 401)
+        for path in ("/static/app.js::$DATA", "/static/app.js%3A%3A$DATA", "/healthz%0A", "/static/..%5Crun.py"):
+            self.assertEqual(Client(self.base).call(path)[0], 404, path)
+
+    def test_limits_forget_nobody_when_flooded(self):
+        from desk import limits
+        t = limits.Throttle(3, 60, scale=False)
+        for i in range(limits.MAX_KEYS - 5):
+            t.take(f"n{i}")
+        for _ in range(3):
+            t.take("guesser")
+        for i in range(50):
+            t.take(f"m{i}")
+        self.assertFalse(t.take("guesser"))
+        self.assertLessEqual(len(t.hits), limits.MAX_KEYS)
+        self.assertEqual(limits.network("2001:db8:1:2::5"), limits.network("2001:db8:1:2:ffff::9"))
+        self.assertNotEqual(limits.network("10.0.0.1"), limits.network("10.0.0.2"))
+
+    def test_webhooks_cannot_reach_private_networks(self):
+        from unittest import mock
+        from desk import delivery
+        for host in ("127.0.0.1", "10.0.0.8", "169.254.169.254", "192.168.1.1", "[::1]", "localhost", "printer.local"):
+            self.assertFalse(delivery.may_call(host, resolve=False), host)
+        self.assertTrue(delivery.may_call("hooks.example.com", resolve=False))
+        with mock.patch.object(delivery.socket, "getaddrinfo", return_value=[(0, 0, 0, "", ("10.0.0.8", 443))]):
+            self.assertFalse(delivery.may_call("looks-public.example.com"))
 
     def test_deactivated_staff_are_signed_out_at_once(self):
         c, uid, code = self.hire("Temp", "ST-88", "")
@@ -640,6 +704,38 @@ class AppTest(unittest.TestCase):
         con.execute("DROP TRIGGER documents_locked")
         con.execute("UPDATE documents SET total = total + 1 WHERE id = 2")
         self.assertTrue(self.owner.call("/api/integrity", {})[1]["problems"])
+
+
+class RateLimitTest(unittest.TestCase):
+    """The same limits a real shop gets, on a server of its own."""
+
+    def test_limits_for_visitors_and_staff(self):
+        with tempfile.TemporaryDirectory() as tmp, socketserver.TCPServer(("127.0.0.1", 0), None) as s:
+            port = s.server_address[1]
+            s.server_close()
+            base = f"http://127.0.0.1:{port}"
+            env = {**os.environ, "DATA_DIR": tmp, "PORT": str(port), "HOST": "127.0.0.1", "BASE_URL": base, "TRUST_PROXY": "1", "CLIENT_IP_HEADER": "cf-connecting-ip"}
+            proc = subprocess.Popen([sys.executable, "run.py"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL)
+            try:
+                owner = Client(base)
+
+                def up():
+                    try:
+                        return owner.call("/healthz")[0] == 200
+                    except OSError:
+                        return False
+                wait(up, 20)
+                key = (Path(tmp) / "setup.key").read_text()
+                self.assertEqual(owner.call("/api/setup", {"key": key, "owner_name": "O", "passcode": "long-passcode"})[0], 200)
+                previews = [owner.call("/api/documents/preview", sale())[0] for _ in range(42)]
+                self.assertEqual((previews[:40], previews[-1]), ([200] * 40, 429))
+                self.assertEqual(owner.call("/api/documents")[0], 200)  # other work goes on
+                visitor = [Client(base).call("/api/session", None, {"cf-connecting-ip": "203.0.113.5", "x-forwarded-for": f"9.9.9.{i % 250}"})[0] for i in range(242)]
+                self.assertEqual((visitor[239], visitor[-1]), (200, 429))
+                self.assertEqual(Client(base).call("/api/session", None, {"cf-connecting-ip": "203.0.113.6"})[0], 200)
+            finally:
+                proc.terminate()
+                proc.wait(10)
 
 
 if __name__ == "__main__":
