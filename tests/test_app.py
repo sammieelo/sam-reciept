@@ -577,6 +577,28 @@ class AppTest(unittest.TestCase):
             self.assertIn(part, json.dumps(json.loads(row[0]), ensure_ascii=False))
         self.owner.call("/api/push/remove", {"endpoint": "https://fcm.googleapis.com/fcm/send/test"})
 
+    def test_owner_login_on_the_computer(self):
+        run = lambda typed, **env: subprocess.run([sys.executable, "manage.py", "owner-login"], cwd=ROOT, input=typed, capture_output=True, text=True,
+                                                  env={**self.env, "BROWSER": "true", **env}, timeout=60)
+        out = run("short\nfirst-pass\nslip-typed\nfresh-pass-1\nfresh-pass-1\n").stdout
+        self.assertIn("too short", out)
+        self.assertIn("not the same", out)
+        code = re.search(r"login code:  (\S+)", out)[1]
+        self.assertEqual(self.owner.call("/api/overview")[0], 401)  # the old session has ended
+        self.assertEqual(self.owner.call("/api/login", {"code": code, "pin": "fresh-pass-1"})[0], 200)
+        with tempfile.TemporaryDirectory() as other:  # a second copy must not touch or be mistaken for this one
+            self.assertIn("no owner yet", run("", DATA_DIR=other).stderr)
+            start = subprocess.run([sys.executable, "run.py"], cwd=ROOT, env={**self.env, "DATA_DIR": other}, capture_output=True, text=True, timeout=30)
+            self.assertIn("Another copy", start.stderr)
+        self.assertIn("already running", subprocess.run([sys.executable, "run.py"], cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=30).stdout)
+        type(self).owner_code = code
+        import hashlib
+        con = self.db()
+        for token, expires, status in (("good-token", "9999", 200), ("good-token", None, 401), ("old-token", "2000", 401)):
+            if expires:
+                con.execute("INSERT INTO entry_tokens VALUES (?, 1, ?)", (hashlib.sha256(token.encode()).hexdigest(), expires))
+            self.assertEqual(Client(self.base).call("/api/enter", {"token": token})[0], status)
+
     def test_zz_tampering_is_detected(self):
         self.assertEqual(self.owner.call("/api/integrity", {})[1]["problems"], [])
         con = self.db()

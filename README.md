@@ -80,7 +80,7 @@ not the phone you sold. Staff can look up any device by its full number, but onl
 | Task | Command |
 |---|---|
 | Back up while running | `python manage.py backup desk-backup.db` |
-| Locked out as owner | `python manage.py reset-owner` |
+| Locked out as owner | Double-click `owner-login.bat` on Windows, or `python manage.py owner-login` |
 | Check every record | `python manage.py check` |
 | Run the tests | `python -m unittest discover tests` |
 

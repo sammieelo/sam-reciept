@@ -54,6 +54,11 @@ def chain_hash(previous, payload):
     return hmac.new(SECRET, (previous + "\n" + body).encode(), hashlib.sha256).hexdigest()
 
 
+def instance_id():
+    """Tells one installed copy from another without revealing the key."""
+    return hmac.new(SECRET, b"instance", hashlib.sha256).hexdigest()[:16]
+
+
 def webhook_signature(body):
     return "sha256=" + hmac.new(webhook_key().encode(), body, hashlib.sha256).hexdigest()
 

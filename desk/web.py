@@ -258,12 +258,33 @@ def login(ctx):
                 con.execute("UPDATE users SET fails = ?, locked_until = ? WHERE id = ?", (fails, until, user["id"]))
                 locked = bool(until)
             db.audit(con, user if known else None, "Sign-in failed", {"locked": bool(locked)}, ip=ctx.ip)
+        if known and locked:
+            raise Problem(f"Sign-in for this account is paused after several wrong tries. Wait {LOCK_MINUTES} minutes, then try again.", 401)
         raise Problem("That code and PIN do not match an active account. After several wrong tries, "
                       f"sign-in pauses for {LOCK_MINUTES} minutes.", 401)
     with db.writing() as con:
         con.execute("UPDATE users SET fails = 0, locked_until = NULL, last_login = ? WHERE id = ?", (db.now(), user["id"]))
         token = start_session(con, user["id"])
         db.audit(con, user, "Signed in", ip=ctx.ip)
+    return with_cookie({"user": public_user(user)}, token)
+
+
+@route("/api/enter", "POST", "public")
+def enter(ctx):
+    """Signs the owner in from the one-time link that owner-login makes on the computer itself."""
+    if login_fails.blocked(ctx.ip):
+        raise Problem("Too many attempts from this connection. Wait 15 minutes and try again.", 429)
+    hashed = security.token_hash(str(ctx.data.get("token") or ""))
+    with db.writing() as con:
+        user = con.execute("SELECT u.* FROM entry_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.expires_at > ? "
+                           "AND u.active", (hashed, db.now())).fetchone()
+        con.execute("DELETE FROM entry_tokens WHERE token_hash = ? OR expires_at <= ?", (hashed, db.now()))
+        if user:
+            token = start_session(con, user["id"])
+            db.audit(con, user, "Signed in", {"with": "owner-login on the computer"}, ip=ctx.ip)
+    if not user:
+        login_fails.add(ctx.ip)
+        raise Problem("This sign-in link has been used or has expired. Double-click owner-login again.", 401)
     return with_cookie({"user": public_user(user)}, token)
 
 
@@ -867,7 +888,7 @@ def shared_pdf(ctx):
 def health(ctx):
     with db.reading() as con:
         con.execute("SELECT 1 FROM settings").fetchone()
-    return {"ok": True}
+    return {"ok": True, "copy": security.instance_id()}
 
 
 async def index(request):
@@ -920,7 +941,7 @@ def create_app():
         if needs_setup(con):
             print(f"\n  First-time setup. Open this address in your browser:\n\n    {config.BASE_URL}/#/setup/{setup_key()}\n", flush=True)
         else:
-            print(f"\n  The receipt system is running at {config.BASE_URL}\n", flush=True)
+            print(f"\n  The receipt system is running at {config.BASE_URL}\n  Records are kept in {config.DATA_DIR}\n\n  Leave this window open.\n", flush=True)
     async def worker(request):
         return FileResponse(STATIC / "sw.js", media_type="text/javascript")
 

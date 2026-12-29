@@ -109,10 +109,12 @@ function showLogin() {
     <form class="stack">
       <label>Login code <input name="code" autocomplete="username" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" required></label>
       <label>PIN or passcode, if you have one <input name="pin" type="password" autocomplete="current-password"></label>
+      <label class="check"><input type="checkbox" id="showpin"> Show what I type</label>
       <button class="primary">Sign in</button>
-      <p class="soft">Lost your code? The business owner can give you a new one.</p>
+      <p class="soft">Staff: if you lost your code, ask the owner for a new one. Owner: double-click owner-login in the receipt-desk folder.</p>
     </form></section>`);
   $("input", view).focus();
+  $("#showpin").onchange = (e) => { $("[name=pin]", view).type = e.target.checked ? "text" : "password"; };
   onSubmit($("form", view), async (data) => {
     me = (await api("login", data)).user;
     if (location.hash.startsWith("#/setup")) location.hash = "";
@@ -1050,7 +1052,12 @@ try {
   const s = await api("session");
   me = s.user; business = s.business; zone = s.timezone;
   if (business.name) document.title = business.name;
-  if (s.setup_needed) showSetup(s); else if (me) startApp(); else showLogin();
+  if (location.hash.startsWith("#/enter/")) {
+    const token = location.hash.split("/")[2];
+    history.replaceState(null, "", "#/overview");
+    try { me = (await api("enter", { token })).user; } catch (e) { if (!me) { showLogin(); showError($("form", view), e); } }
+    if (me) startApp();
+  } else if (s.setup_needed) showSetup(s); else if (me) startApp(); else showLogin();
 } catch (e) {
   view.className = "narrow";
   render(view, html`<section class="card pad"><h1>The receipt system is not reachable</h1><p class="stack">${e.message}</p></section>`);
