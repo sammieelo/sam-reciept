@@ -310,7 +310,7 @@ def _commit(con, snap, parent, user, request_id, ip, signature=None):
     snap["iss_code"], snap["verify_url"] = code, f"{config.BASE_URL}/v/{code}"
     if signature:
         con.execute("INSERT OR IGNORE INTO assets VALUES (?, 'image/png', ?)", signature)
-    body = _render(con, snap)
+    body = _render(con, snap, ("ORIGINAL COPY",))
     last = con.execute("SELECT hash FROM documents ORDER BY id DESC LIMIT 1").fetchone()
     previous = last["hash"] if last else ""
     row = {

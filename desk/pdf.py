@@ -142,8 +142,9 @@ class Sheet:
         c.translate(W / 2, H / 2)
         c.rotate(35)
         c.setFillColor(HexColor("#B3362B" if word == "VOID" else "#4E6577"))
-        c.setFillAlpha(0.2)
-        size = 150 if word == "VOID" else 96
+        original = word == "ORIGINAL COPY"  # on every issued document, so kept faint enough to read through
+        c.setFillAlpha(0.09 if original else 0.2)
+        size = 150 if word == "VOID" else 72 if original else 96
         c.setFont("M-bold", size)
         c.drawCentredString(0, -size / 3, word)
         if sub:
@@ -542,7 +543,7 @@ def _layout_b(s, doc, logo, stamp, sign, tight=0):
 
 
 def render(doc, logo=None, stamp=None, sign=None):
-    """stamp: None, ("PREVIEW",) or ("VOID", "reason")"""
+    """stamp: None, ("PREVIEW",), ("ORIGINAL COPY",) or ("VOID", "reason")"""
     def drawn(pages, **spacing):
         buffer = io.BytesIO()
         sheet = Sheet(buffer, doc, pages)

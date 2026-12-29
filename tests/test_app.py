@@ -528,6 +528,17 @@ class AppTest(unittest.TestCase):
         [t.join() for t in ts]
         self.assertEqual((got.count(200), self.left(sid)), (3, 0))
 
+    def test_each_state_has_its_own_watermark(self):
+        from unittest import mock
+        from desk import documents
+        with mock.patch.object(documents, "_asset", return_value=None), mock.patch.object(documents.pdf, "render") as draw:
+            snap = {"business": {"logo": ""}, "signature": ""}
+            documents.pdf_bytes(None, {"status": "void", "snapshot": json.dumps(snap), "void_reason": "Typo"})
+            self.assertEqual(draw.call_args.args[2], ("VOID", "Typo"))
+        doc = self.issue(self.ada)
+        issued = self.ada.call(f"/api/documents/{doc['id']}/pdf")[1]
+        self.assertNotEqual(issued, self.ada.call("/api/documents/preview", sale())[1])
+
     def test_a_normal_sale_fits_on_one_page(self):
         extras = [{"description": "USB-C charger", "qty": "1", "price": "15000"}, {"description": "Clear case", "qty": "1", "price": "4000"}]
         body = phone(amount_paid="1000")
