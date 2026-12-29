@@ -610,6 +610,13 @@ def need_owner_passcode(ctx):
 def update_staff(ctx):
     with db.reading() as con:
         user = staff_row(con, ctx.path["id"])
+    if "name" in ctx.data:  # documents keep the name they were issued under
+        name = clean(ctx.data["name"], "Name", 60, True)
+        if name != user["name"]:
+            with db.writing() as con:
+                con.execute("UPDATE users SET name = ? WHERE id = ?", (name, user["id"]))
+                db.audit(con, ctx.user, "Name changed", {"from": user["name"], "to": name, "issuer_code": user["issuer_code"]}, ip=ctx.ip)
+        return {"name": name}
     if user["role"] == "owner":
         need_owner_passcode(ctx)
         hashed = security.hash_secret(check_passcode(ctx.data.get("pin")))

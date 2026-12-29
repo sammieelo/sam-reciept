@@ -903,7 +903,7 @@ async function staffPage(arg, current) {
     ${staff.map((s) => html`<tr><td>${s.name}<small>${s.issuer_code}${s.role === "owner" && ", owner"}</small></td>
       <td>${s.active ? html`<span class="state issued">Active</span>` : html`<span class="state">Deactivated</span>`}<small>${s.role === "owner" ? "Passcode set" : s.has_pin ? "PIN set" : "No PIN"}</small></td>
       <td>${when(s.last_login)}</td><td class="num">${s.documents}</td>
-      <td class="full"><div class="actions"><button class="quiet" data-code="${s.id}">New login code</button><button class="quiet" data-pin="${s.id}">${s.role === "owner" ? "Change passcode" : "Change PIN"}</button>
+      <td class="full"><div class="actions"><button class="quiet" data-name="${s.id}">Change name</button><button class="quiet" data-code="${s.id}">New login code</button><button class="quiet" data-pin="${s.id}">${s.role === "owner" ? "Change passcode" : "Change PIN"}</button>
         ${s.role !== "owner" && html`<button class="quiet" data-active="${s.id}">${s.active ? "Deactivate" : "Reactivate"}</button>`}</div></td></tr>`)}</tbody></table></div>`);
   const find = (id) => staff.find((s) => s.id === +id);
   const passcodeField = html`<label>Current owner passcode <input name="current" type="password" autocomplete="current-password" required></label>`;
@@ -918,8 +918,18 @@ async function staffPage(arg, current) {
     });
   };
   view.onclick = async (e) => {
-    const { code, pin, active } = e.target.dataset;
-    if (code) {
+    const { name, code, pin, active } = e.target.dataset;
+    if (name) {
+      const s = find(name);
+      openDialog(html`<h2>Change the name for ${s.issuer_code}</h2><p>New receipts will show the new name. Receipts already issued keep the old one.</p><form class="stack">
+        <label>Name, as printed on receipts <input name="name" value="${s.name}" maxlength="60" autocomplete="off" required></label>
+        <div class="actions"><button class="primary">Save name</button><button type="button" data-close>Cancel</button></div></form>`);
+      onSubmit($("form", dialog), async (data) => {
+        const r = await api(`staff/${s.id}`, data);
+        if (s.id === me.id) { me.name = r.name; drawBar("staff"); }
+        dialog.close(); toast("Name changed"); again();
+      });
+    } else if (code) {
       const s = find(code), owner = s.role === "owner";
       openDialog(html`<h2>Give ${s.name} a new login code?</h2><p>The old code stops working now${owner ? "" : " and they are signed out"}.</p><form class="stack">${owner && passcodeField}
         <div class="actions"><button class="primary">Make new code</button><button type="button" data-close>Cancel</button></div></form>`);

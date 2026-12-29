@@ -249,6 +249,22 @@ class AppTest(unittest.TestCase):
         self.assertEqual(c.call("/api/documents")[0], 401)
         self.assertEqual(c.call("/api/login", {"code": code})[0], 401)
 
+    def test_changing_a_name(self):
+        c, uid, _ = self.hire("Wrong Name", "ST-90", "")
+        old = self.issue(c)
+        self.assertEqual(self.ada.call(f"/api/staff/{uid}", {"name": "Hacked"})[0], 403)
+        self.assertEqual(self.owner.call(f"/api/staff/{uid}", {"name": " "})[0], 400)
+        self.assertEqual(self.owner.call(f"/api/staff/{uid}", {"name": "Right Name"})[0], 200)
+        view = lambda d: json.dumps(self.owner.call(f"/api/documents/{d['id']}")[1])
+        self.assertIn("Wrong Name", view(old))
+        self.assertIn("Right Name", view(self.issue(c)))
+        boss = self.owner.call("/api/session")[1]["user"]
+        self.assertEqual(self.owner.call(f"/api/staff/{boss['id']}", {"name": "New Owner"})[0], 200)
+        self.assertEqual(self.owner.call("/api/session")[1]["user"]["name"], "New Owner")
+        self.owner.call(f"/api/staff/{boss['id']}", {"name": boss["name"]})
+        self.assertEqual(Client(self.base).call("/api/login", {"code": self.owner_code, "pin": "long-passcode"})[0], 200)
+        self.assertEqual(self.owner.call("/api/integrity", {})[1].get("problems"), [])
+
     def test_replaced_code_stops_working(self):
         c, uid, old = self.hire("Swap", "ST-89", "")
         new = self.owner.call(f"/api/staff/{uid}/code", {})[1]["login_code"]
