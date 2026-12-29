@@ -170,7 +170,7 @@ def _meta(doc):
     return rows
 
 
-def _item_lines(s, item, name_w, full_w, size):
+def _item_lines(s, item, name_w, full_w, size, small=7.6):
     """The item name, then the device record in small type beneath it."""
     names = s.wrap(item["description"], name_w, size)
     d, info = item.get("device"), []
@@ -183,7 +183,7 @@ def _item_lines(s, item, name_w, full_w, size):
             battery = [f"Battery health: {d['battery']}%" if d["battery"] else "Battery health: not recorded"]
         for row in (", ".join(ids), *battery, f"Condition: {d['condition']}",
                     f"{tier} device, purchased {d['purchase_label']}. Warranty valid to {d['warranty_label']}."):
-            info += s.wrap(row, full_w, 7.6)
+            info += s.wrap(row, full_w, small)
     return names, info
 
 
@@ -401,7 +401,9 @@ def _issued_by(s, doc, x, y, w):
 
 # ---------------------------------------------------------------- Sidebar layout
 
-def _layout_b(s, doc, logo, stamp, sign):
+def _layout_b(s, doc, logo, stamp, sign, tight=0):
+    """tight runs from 0, the roomy reference spacing, to 1, the closest spacing that still reads well."""
+    fit = lambda roomy, close: roomy + (close - roomy) * tight
     b, sw = doc["business"], 178
     x0, x1, sx = 203, 549, 35
     inner = sw - sx - 14
@@ -477,21 +479,21 @@ def _layout_b(s, doc, logo, stamp, sign):
         return y + 20
 
     sidebar(True)
-    s.text(x1 - 13, 111, TITLES[doc["type"]], 40, "light", align="right", space=9, fit=x1 - x0 - 20)
-    y = 163
+    s.text(x1 - 13, fit(111, 84), TITLES[doc["type"]], 40, "light", align="right", space=9, fit=x1 - x0 - 20)
+    y = fit(163, 116)
     for k, v in _meta(doc):
         label(357, y, k.upper().replace("NUMBER", "NO.") + ":")
         s.text(x1 - 13, y, v, 10, align="right", fit=95)
-        y += 18
-    y = max(255, y + 22)
+        y += fit(18, 14)
+    y = max(fit(255, 0), y + fit(22, 14))
     label(x0 + 13, y, "BILLED TO:")
-    y = s.block(x0 + 13, y + 22, _customer(doc), 300, 10.5, 17)
-    y = table_head(max(352, y + 22))
+    y = s.block(x0 + 13, y + fit(22, 16), _customer(doc), 300, fit(10.5, 9.3), fit(17, 12.5))
+    y = table_head(max(fit(352, 0), y + fit(22, 12)))
 
-    pad = 24 if len(doc["items"]) <= 3 else 15
+    pad, small, step = fit(24 if len(doc["items"]) <= 3 else 15, 9), fit(7.6, 7), fit(10.5, 9.2)
     for i, item in enumerate(doc["items"]):
-        lines, info = _item_lines(s, item, 138, x1 - x0 - 14, 9.3)
-        h = pad + 11.5 * len(lines) + 10.5 * len(info)
+        lines, info = _item_lines(s, item, 138, x1 - x0 - 14, 9.3, small)
+        h = pad + 11.5 * len(lines) + step * len(info)
         if y + h > H - 50:
             s.line(x0, y, x1, INK, 1.3)
             s.finish_page(stamp)
@@ -503,49 +505,58 @@ def _layout_b(s, doc, logo, stamp, sign):
         for j, ln in enumerate(lines):
             s.text(x0 + 8, mid - (len(lines) - 1) * 5.75 + j * 11.5, ln, 9.3, "semi" if info else "regular")
         for j, ln in enumerate(info):
-            s.text(x0 + 8, mid + (len(lines) - 1) * 5.75 + 12.5 + j * 10.5, ln, 7.6, color=SOFT)
+            s.text(x0 + 8, mid + (len(lines) - 1) * 5.75 + fit(12.5, 11) + j * step, ln, small, color=SOFT)
         s.text(qty_x, mid, item["qty"], 9.3, align="center", fit=38)
         s.text(rate_x, mid, fmt(item["price"], doc["currency"]), 9.3, align="right", fit=62)
         s.text(x1 - 6, mid, fmt(item["total"], doc["currency"]), 9.3, align="right", fit=82)
         y += h
     s.line(x0, y, x1, INK, 1.3)
 
-    base = H - 92  # where the terms end and the signature begins
-    for size in (8.2, 7.5, 6.9):
+    base = H - fit(92, 80)  # where the terms end and the signature begins
+    row, box = fit(18, 13.5), fit(52, 36)
+    need = fit(20, 14) + row * len(rows) + (row + 2) * len(after) + box + fit(14, 12)
+    for size in (8.2, 7.5, 6.9, 6.5):
         terms_h = _terms(s, doc, x0, 0, x1 - x0, 2, False, size)
-        if y + 20 + 18 * (len(rows) + len(after)) + 66 + terms_h <= base:
+        if y + need + terms_h <= base:
             break
-    if y + 20 + 18 * (len(rows) + len(after)) + 66 + terms_h > base:
+    if y + need + terms_h > base:
         s.finish_page(stamp)
         sidebar(False)
         y = 60
-    y += 20
+    y += fit(20, 14)
     for k, v in rows:
         s.text(386, y, k, 9.5, fit=80)
         s.text(x1 - 6, y, v, 9.5, align="right", fit=95)
-        y += 18
-    s.rect(x0, y - 2, x1 - x0, 52, SIDE)
-    s.text(x0 + 21, y + 28, main[0], 12, space=2.4)
-    s.text(x1 - 22, y + 31.5, main[1], 23, "semi", align="right", fit=185)
-    y += 68
+        y += row
+    s.rect(x0, y - fit(2, 6), x1 - x0, box, SIDE)
+    s.text(x0 + 21, y - fit(2, 6) + box / 2 + 4, main[0], 12, space=2.4)
+    s.text(x1 - 22, y - fit(2, 6) + box / 2 + fit(7.5, 7), main[1], fit(23, 20), "semi", align="right", fit=185)
+    y += box + fit(16, 9)
     for k, v in after:
         s.text(386, y, k, 9.5, "semi")
         s.text(x1 - 6, y, v, 9.5, "semi", align="right", fit=95)
-        y += 20
+        y += row + 2
     _terms(s, doc, x0, base - terms_h + 2, x1 - x0, 2, True, size)
-    _signature(s, doc, sign, x0, base + 42, 200)
-    s.text(x1 - 6, base + 42, b["thank_you"].upper(), 9, align="right", space=1.8, fit=130)
+    _signature(s, doc, sign, x0, base + fit(42, 40), 200)
+    s.text(x1 - 6, base + fit(42, 40), b["thank_you"].upper(), 9, align="right", space=1.8, fit=130)
 
 
 def render(doc, logo=None, stamp=None, sign=None):
     """stamp: None, ("PREVIEW",) or ("VOID", "reason")"""
-    draw = _layout_b if doc["layout"] == "B" else _layout_a
-    pages = 1
-    for _ in range(2):  # the first pass only counts pages
+    def drawn(pages, **spacing):
         buffer = io.BytesIO()
         sheet = Sheet(buffer, doc, pages)
-        draw(sheet, doc, logo, stamp, sign)
+        (_layout_b if doc["layout"] == "B" else _layout_a)(sheet, doc, logo, stamp, sign, **spacing)
         sheet.finish_page(stamp)
-        pages = sheet.page - 1
+        return sheet, buffer
+
+    # One page if at all possible: close the spacing up step by step, and only then use a second page.
+    for tight in (0, 0.25, 0.5, 0.75, 1) if doc["layout"] == "B" else ():
+        sheet, buffer = drawn(1, tight=tight)
+        if sheet.page == 2:  # finishing the last page moves the counter on by one
+            break
+    else:
+        sheet, _ = drawn(1)
+        sheet, buffer = drawn(sheet.page - 1)
     sheet.c.save()
     return buffer.getvalue()

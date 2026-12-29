@@ -512,6 +512,14 @@ class AppTest(unittest.TestCase):
         [t.join() for t in ts]
         self.assertEqual((got.count(200), self.left(sid)), (3, 0))
 
+    def test_a_normal_sale_fits_on_one_page(self):
+        extras = [{"description": "USB-C charger", "qty": "1", "price": "15000"}, {"description": "Clear case", "qty": "1", "price": "4000"}]
+        body = phone(amount_paid="1000")
+        body["items"] = body["items"] + phone()["items"] + extras
+        doc = self.ada.call("/api/documents", body)[1]
+        pdf = self.ada.call(f"/api/documents/{doc['id']}/pdf")[1]
+        self.assertEqual(len(re.findall(rb"/Type /Page\b(?!s)", pdf)), 1)
+
     def test_warranty_dates(self):
         from desk.devices import warranty_until
         s = {"warranty_new_months": 1, "warranty_used_days": 14}
