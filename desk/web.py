@@ -825,6 +825,9 @@ def preview_settings(ctx):
         now = datetime.now(ZoneInfo(s["timezone"])).date()
         items[0]["device"] = devices.dated({"model": "iPhone 11", "serial": "SAMPLE1234", "imei": "490154203237518", "tier": "used",
                                             "condition": "Light scratches on the frame, screen clean", "battery": 84}, now, s, documents._day)
+        if kind == "invoice":
+            del items[0]["device"]
+            items[0]["phone"] = {"model": "iPhone 11", "tier": "used"}
         subtotal = sum(i["total"] for i in items)
         tax = documents.whole(Decimal(subtotal) * Decimal(s["tax_rate"]) / 100)
         local = datetime.now(ZoneInfo(s["timezone"]))

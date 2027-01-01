@@ -175,6 +175,8 @@ def _item_lines(s, item, name_w, full_w, size, small=7.6):
     """The item name, then the device record in small type beneath it."""
     names = s.wrap(item["description"], name_w, size)
     d, info = item.get("device"), []
+    if item.get("phone"):  # an invoice says only new or used
+        info += s.wrap("New phone" if item["phone"]["tier"] == "new" else "Used phone", full_w, small)
     if d:
         ids = [f"IMEI: {d['imei']}"] if d["imei"] else []
         ids += [f"Serial number: {d['serial']}"] if d["serial"] else []

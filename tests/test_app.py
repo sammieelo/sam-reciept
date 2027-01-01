@@ -550,7 +550,7 @@ class AppTest(unittest.TestCase):
         self.assertIn(imei, [s["imei"] for s in self.ben.call("/api/form")[1]["stock"]])
         inv = self.ada.call("/api/documents", phone("invoice", device={"imei": imei}))[1]
         self.assertEqual(self.left(sid), 1)
-        pay = lambda amount: self.ada.call("/api/documents", {"type": "receipt", "request_id": str(uuid.uuid4()), "invoice_id": inv["id"], "amount_paid": amount, "signature": png()})[1]
+        pay = lambda amount: self.ada.call("/api/documents", {"type": "receipt", "request_id": str(uuid.uuid4()), "invoice_id": inv["id"], "amount_paid": amount, "signature": png(), "devices": [{"imei": imei, "condition": "Good"}]})[1]
         first, second = pay("1000"), pay("2000")
         self.assertEqual(self.left(sid), 0)
         self.owner.call(f"/api/documents/{first['id']}/void", {"reason": "Wrong amount"})
@@ -635,13 +635,34 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.ada.call("/api/documents", {**third, "request_id": str(uuid.uuid4())})[0], 200)
 
     def test_device_invoice_paid_in_parts(self):
-        inv = self.ada.call("/api/documents", phone("invoice"))[1]
+        made = phone("invoice", device={"model": "iPhone 11, 128GB, blue", "battery": "84"})
+        inv = self.ada.call("/api/documents", made)[1]
+        imei, text = new_imei(), lambda d: json.dumps(json.loads(self.db().execute("SELECT snapshot FROM documents WHERE id = ?", (d["id"],)).fetchone()[0])["items"])
+        self.assertNotIn(made["items"][0]["device"]["imei"], text(inv))  # never on the invoice, even if it is sent
+        self.assertEqual(json.loads(text(inv))[0]["phone"], {"model": "iPhone 11, 128GB, blue", "tier": "used"})
+        self.assertEqual(inv["phones"][0]["tier_label"], "Used")
         pay = lambda **k: self.ada.call("/api/documents", {"type": "receipt", "request_id": str(uuid.uuid4()), "invoice_id": inv["id"], "signature": png(), **k})
-        self.assertEqual(pay(signature="")[0], 400)
-        for amount in ("50000", ""):
-            status, body = pay(amount_paid=amount)
+        which = {"devices": [{"imei": imei, "battery": "84", "condition": "Clean", "model": "Other", "tier": "new"}]}
+        self.assertEqual(pay()[0], 400)  # the receipt still needs the IMEI
+        self.assertEqual(pay(devices=[{"imei": "490154203237519", "condition": "Clean"}])[0], 400)
+        self.assertEqual(pay(signature="", **which)[0], 400)
+        for extra in ({"amount_paid": "50000", **which}, {"amount_paid": ""}):  # the second payment already knows the phone
+            status, body = pay(**extra)
             self.assertEqual(status, 200, body)
+            d = body["devices_full"][0]
+            self.assertEqual((d["imei"], d["model"], d["tier"], d["battery"]), (imei, "iPhone 11, 128GB, blue", "Used", 84))
+        self.assertEqual(self.owner.call("/api/integrity", {})[1]["problems"], [])
         self.assertEqual(self.owner.call(f"/api/documents/{inv['id']}")[1]["state"], "paid")
+
+    def test_older_invoices_with_an_imei_can_still_be_paid(self):
+        from desk import db, devices, documents
+        con = self.db()
+        con.row_factory = sqlite3.Row
+        s = db.get_settings(con)
+        old = devices.dated({"model": "iPhone X", "serial": "", "imei": new_imei(), "tier": "used", "condition": "Good", "battery": 80}, documents.today(con), s, documents._day)
+        parent = {"id": 0, "local_date": documents.today(con).isoformat()}
+        items = documents._receipt_devices(con, [{"description": "iPhone X", "qty": "1", "price": 1, "total": 1, "device": old}], parent, {}, s, documents.today(con))
+        self.assertEqual(items[0]["device"]["imei"], old["imei"])
 
     def test_device_lookup(self):
         body = phone()

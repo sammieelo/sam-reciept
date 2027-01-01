@@ -102,7 +102,7 @@ def state(con, doc, today):
 
 # ------------------------------------------------------------ issuing
 
-def _parse_items(raw, currency, settings, today):
+def _parse_items(raw, currency, settings, today, kind):
     if not isinstance(raw, list) or not raw:
         raise Problem("Add at least one item.")
     if len(raw) > 100:
@@ -111,8 +111,11 @@ def _parse_items(raw, currency, settings, today):
     for i, row in enumerate(raw, 1):
         if not isinstance(row, dict):
             raise Problem(f"Item {i} is not valid.")
-        device = None
-        if isinstance(row.get("device"), dict):
+        device = phone = None
+        if isinstance(row.get("device"), dict) and kind == "invoice":
+            phone = devices.parse_phone(row["device"], f"device {i}", clean, Problem)
+            row = {**row, "qty": "1", "description": phone["model"]}
+        elif isinstance(row.get("device"), dict):
             device = devices.parse(row["device"], f"device {i}", settings, today, clean, Problem, _day)
             row = {**row, "qty": "1", "description": device["model"]}  # one serial number, one row
         try:
@@ -125,12 +128,16 @@ def _parse_items(raw, currency, settings, today):
         if price < 0:
             raise Problem(f"Price for item {i} cannot be negative.")
         items.append({"description": clean(row.get("description"), f"Description for item {i}", 300, True),
-                      "qty": f"{qty.normalize():f}", "price": price, "total": whole(qty * price), **({"device": device} if device else {}),
-                      **({"stock_id": int(row["stock_id"])} if not device and str(row.get("stock_id") or "").isdecimal() else {})})
+                      "qty": f"{qty.normalize():f}", "price": price, "total": whole(qty * price), **({"device": device} if device else {}), **({"phone": phone} if phone else {}),
+                      **({"stock_id": int(row["stock_id"])} if not device and not phone and str(row.get("stock_id") or "").isdecimal() else {})})
+    _no_twins(items)
+    return items
+
+
+def _no_twins(items):
     seen = [v for x in items if "device" in x for v in (x["device"]["imei"], x["device"]["serial"]) if v]
     if len(seen) != len(set(seen)):
         raise Problem("The same IMEI or serial number is on this document twice.")
-    return items
 
 
 def build(con, data, user, preview=False):
@@ -155,7 +162,7 @@ def build(con, data, user, preview=False):
         items = _receipt_devices(con, items, parent, data, settings, local.date())
     else:
         currency = settings["currency"]
-        items = _parse_items(data.get("items"), currency, settings, local.date())
+        items = _parse_items(data.get("items"), currency, settings, local.date(), kind)
         c = data.get("customer") if isinstance(data.get("customer"), dict) else {}
         customer = {"name": clean(c.get("name"), "Customer name", 120, True),
                     "address": clean(c.get("address"), "Customer address", 250, multiline=True),
@@ -255,7 +262,7 @@ def _account(settings, kind, method, number):
 def _receipt_devices(con, items, parent, data, settings, today):
     """Cover starts when the sale completes, so the receipt sets the date of purchase, not the invoice.
     Later instalments keep the date on the first receipt."""
-    if not any("device" in i for i in items):
+    if not any("device" in i or "phone" in i for i in items):
         return items
     first = con.execute("SELECT v.purchase_date FROM devices v JOIN documents d ON d.id = v.doc_id WHERE d.parent_id = ? "
                         "AND d.type = 'receipt' AND d.status = 'issued' ORDER BY d.id LIMIT 1", (parent["id"],)).fetchone()
@@ -265,7 +272,30 @@ def _receipt_devices(con, items, parent, data, settings, today):
         raise Problem("The date of purchase is not valid.")
     if bought > today or bought < date.fromisoformat(parent["local_date"]) and not first:
         raise Problem("The date of purchase must be between the invoice date and today.")
-    return [{**i, "device": devices.dated(i["device"], bought, settings, _day)} if "device" in i else i for i in items]
+    known, given = _identified(con, parent["id"]), data.get("devices")
+    given = list(given) if isinstance(given, list) else []
+    out = []
+    for n, item in enumerate(items):
+        if "phone" in item:
+            item = dict(item)
+            phone = item.pop("phone")
+            if known:
+                item["device"] = known[n]["device"]
+            else:
+                raw = given.pop(0) if given else {}
+                item["device"] = devices.parse({**(raw if isinstance(raw, dict) else {}), **phone, "purchase_date": bought.isoformat()},
+                                               phone["model"], settings, today, clean, Problem, _day)
+        if "device" in item:
+            item = {**item, "device": devices.dated(item["device"], bought, settings, _day)}
+        out.append(item)
+    _no_twins(out)
+    return out
+
+
+def _identified(con, invoice_id):
+    """The items on the first standing receipt for an invoice, which say exactly which phones were sold."""
+    row = con.execute("SELECT snapshot FROM documents WHERE parent_id = ? AND type = 'receipt' AND status = 'issued' ORDER BY id LIMIT 1", (invoice_id,)).fetchone()
+    return json.loads(row["snapshot"])["items"] if row else None
 
 
 def _snapshot(settings, kind, local, user, customer, items, currency, **rest):
@@ -514,6 +544,8 @@ def detail(con, doc, user):
         "currency": cur, "balance_plain": plain(balance, cur), "has_balance": balance > 0,
         "total": fmt(doc["total"], cur), "tax": fmt(doc["tax"], cur), "due": snap["due_label"],
         "devices_full": [{**i["device"], "tier": devices.TIERS[i["device"]["tier"]]} for i in snap["items"] if i.get("device")],
+        "phones": [{**i["phone"], "tier_label": devices.TIERS[i["phone"]["tier"]]} for i in snap["items"] if i.get("phone")],
+        "phones_known": [{**i["device"], "tier": devices.TIERS[i["device"]["tier"]]} for i in (_identified(con, doc["id"]) or []) if i.get("device")] if doc["type"] == "invoice" else [],
         "signed": bool(snap.get("signature")), "flag": snap.get("flag", ""), "account": account_line(snap["account"]) if snap.get("account") else "", "method": snap["method"], "reference": snap["reference"], "reason": snap["reason"],
         "void": {"reason": doc["void_reason"], "by": doc["void_by"], "at": doc["void_at"]} if doc["status"] == "void" else None,
         "related": [summary(con, k) for k in kids], "parent": dict(parent) if parent else None,

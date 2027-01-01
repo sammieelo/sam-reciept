@@ -89,6 +89,18 @@ def parse(raw, label, settings, today, clean, problem, day_label):
                  purchased, settings, day_label)
 
 
+def parse_phone(raw, label, clean, problem):
+    """A phone on an invoice: what is offered, not which one. The IMEI goes on the receipt, when one is handed over."""
+    model = clean(raw.get("model"), f"Model for {label}", 80, True)
+    if raw.get("tier") not in TIERS:
+        raise problem(f"Choose brand-new or used for {model}.")
+    return {"model": model, "tier": raw["tier"]}
+
+
+def phone_label(phone):
+    return "New phone" if phone["tier"] == "new" else "Used phone"
+
+
 def identity(device):
     return ", ".join(v for v in (f"IMEI {device['imei']}" if device["imei"] else "",
                                  f"serial {device['serial']}" if device["serial"] else "") if v)
@@ -96,7 +108,8 @@ def identity(device):
 
 def summary(snap):
     """One line naming every device on a document, for alerts."""
-    return "; ".join(f"{i['device']['model']} ({identity(i['device'])})" for i in snap["items"] if i.get("device"))
+    return "; ".join(f"{i['device']['model']} ({identity(i['device'])})" if i.get("device") else f"{i['phone']['model']} ({phone_label(i['phone']).lower()})"
+                     for i in snap["items"] if i.get("device") or i.get("phone"))
 
 
 def store(con, doc_id, snap):

@@ -392,16 +392,23 @@ async function issuePage(arg, current) {
   const inStock = (kind) => f.stock.filter((s) => s.kind === kind);
   const stockPick = (kind) => inStock(kind).length > 0 && html`<label class="${kind === "device" ? "wide" : "desc"}">Choose from stock <select class="fromstock"><option value="">Not in the list, I will type it</option>${inStock(kind).map((s) =>
     html`<option value="${s.id}">${s.name}${s.storage && `, ${s.storage}`}${s.imei ? `, IMEI ending ${s.imei.slice(-4)}` : s.serial ? `, serial ${s.serial}` : ""}${kind === "item" ? `, ${s.qty} left` : ""}, ${s.price_label}</option>`)}</select></label>`;
+  const idFields = html`<div class="wide scanrow sold"><label>IMEI, 15 digits <input class="imei num" style="text-align:left" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="Dial *#06# to see it"></label>${scanButton("imei")}</div>
+      <div class="wide scanrow sold"><label>Serial number <input class="serial" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>${scanButton("serial")}</div>`;
+  const batteryInput = html`Battery health, % <input class="battery num" style="text-align:left" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="84">`;
+  const conditionInput = html`Condition and notes <input class="condition" maxlength="200" autocomplete="off" placeholder="Sealed box, or marks and past repairs">`;
+  // The invoice names only the phone. Which one was handed over is filled in here, with the first payment.
+  const handoverCard = (p) => html`<fieldset class="item handover" data-kind="device" data-tier="${p.tier}"><div class="title"><h3 style="font-size:15px">${p.model}, ${p.tier_label.toLowerCase()}</h3></div>
+    <div class="fields keep">${stockPick("device")}${idFields}${p.tier === "used" && html`<label class="wide">${batteryInput}</label>`}<label class="wide">${conditionInput}</label></div><p class="hint" aria-live="polite"></p></fieldset>`;
+  const unnamed = invoice ? invoice.phones.length > 0 && !invoice.phones_known.length : false, soldDevices = invoice ? [...invoice.devices_full, ...invoice.phones_known] : [];
   const deviceCard = () => { const n = ++count; return html`<fieldset class="item device" data-kind="device">
     <div class="title"><h3 style="font-size:15px">Device</h3><button type="button" class="quiet x">Remove</button></div>
     <div class="fields keep">${stockPick("device")}
       <label class="wide">Phone or device model <input class="model" maxlength="80" placeholder="iPhone 11, 128GB, black" autocomplete="off"></label>
       <div class="wide pick" role="radiogroup" aria-label="Warranty tier"><label><input type="radio" name="tier${n}" value="new">Brand-new</label><label><input type="radio" name="tier${n}" value="used">Used</label></div>
-      <div class="wide scanrow"><label>IMEI, 15 digits <input class="imei num" style="text-align:left" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="Dial *#06# to see it"></label>${scanButton("imei")}</div>
-      <div class="wide scanrow"><label>Serial number <input class="serial" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>${scanButton("serial")}</div>
-      <label class="wide">Date of purchase <input class="bought" type="date" value="${f.today}" max="${f.today}"></label>
-      <label class="wide charge" hidden>Battery health, % <input class="battery num" style="text-align:left" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="84"></label>
-      <label class="wide">Condition and notes <input class="condition" maxlength="200" autocomplete="off" placeholder="Sealed box, or marks and past repairs"></label>
+      ${idFields}
+      <label class="wide sold">Date of purchase <input class="bought" type="date" value="${f.today}" max="${f.today}"></label>
+      <label class="wide charge" hidden>${batteryInput}</label>
+      <label class="wide sold">${conditionInput}</label>
       <label class="wide">Price, ${f.symbol} <input class="price num" inputmode="decimal" autocomplete="off" placeholder="${zero}"></label></div>
     <p class="hint" aria-live="polite"></p></fieldset>`; };
   const otherCard = () => html`<fieldset class="item other" data-kind="other"><div class="title"><h3 style="font-size:15px">Accessory or service</h3><button type="button" class="quiet x">Remove</button></div>
@@ -420,7 +427,7 @@ async function issuePage(arg, current) {
           <datalist id="people">${f.customers.map((c) => html`<option value="${c.name}">`)}</datalist></section>
         <section class="card pad"><h2>What was sold</h2><div id="rows">${deviceCard()}</div>
           <div class="actions"><button type="button" id="addDevice">Add another device</button><button type="button" id="addOther">Add accessory or service</button></div></section>`}
-      ${invoice && invoice.devices_full.length > 0 && html`<section class="card pad"><h2>Devices on this invoice</h2>${deviceFacts(invoice.devices_full, true)}
+      ${invoice && (unnamed || soldDevices.length > 0) && html`<section class="card pad" id="handover"><h2>${unnamed ? "Phone the customer is taking" : "Devices on this invoice"}</h2>${unnamed ? invoice.phones.map(handoverCard) : deviceFacts(soldDevices, true)}
         <label style="max-width:240px">Date of purchase <input name="purchase_date" type="date" value="${f.today}" max="${f.today}"></label>
         <p class="hint soft" style="margin-top:8px">Warranty runs from this date. Later instalments keep the date on the first receipt.</p></section>`}
       <section class="card pad"><h2 id="paytitle">Payment</h2><div class="stack">
@@ -462,9 +469,16 @@ async function issuePage(arg, current) {
     $$("[data-for]", form).forEach((el) => { el.hidden = el.dataset.for !== type; });
     $("button.primary", form).textContent = `Issue ${type}`;
     if (!invoice) $("h1", form).textContent = `New ${type}`;
+    $$(".sold", rows || document.createElement("i")).forEach((el) => { el.hidden = type === "invoice"; });
+    $$(".handover .hint", form).forEach((hint) => {
+      const imei = bare($(".imei", hint.parentElement).value);
+      render(hint, imei.length >= 15 && !imeiOk(imei) ? html`<span class="bad">This IMEI is not valid. Dial *#06# and compare every digit.</span>` : "");
+    });
+    if (rows) $("#rows").previousElementSibling.textContent = type === "invoice" ? "Items" : "What was sold";
     $$(".device", form).forEach((card) => {
       const imei = bare($(".imei", card).value), tier = tierOf(card), bought = $(".bought", card).value;
-      $(".charge", card).hidden = tier !== "used";
+      $(".charge", card).hidden = tier !== "used" || type === "invoice";
+      if (type === "invoice") { render($(".hint", card), "The invoice will show new or used. You add the IMEI when the customer pays, and it goes on the receipt."); return; }
       render($(".hint", card), imei.length >= 15 && !imeiOk(imei) ? html`<span class="bad">This IMEI is not valid. Dial *#06# and compare every digit.</span>`
         : tier && bought ? html`Warranty valid to <b>${warrantyEnd(bought, tier, f)}</b>` : "Choose brand-new or used to set the warranty.");
     });
@@ -495,12 +509,13 @@ async function issuePage(arg, current) {
       email_customer: !!v.email_customer?.checked, signature: pad.signed() ? pad.data() : "" };
     if (base.type === "receipt") Object.assign(base, { method: v.method.value, reference: v.reference.value, amount_paid: v.amount_paid.value });
     else base.due_date = v.due_date.value;
-    if (invoice) return { ...base, invoice_id: invoice.id, purchase_date: v.purchase_date?.value };
+    if (invoice) return { ...base, invoice_id: invoice.id, purchase_date: v.purchase_date?.value,
+      devices: $$(".handover", form).map((r) => Object.fromEntries(["imei", "serial", "battery", "condition"].map((c) => [c, $("." + c, r)?.value.trim() || ""]))) };
     const get = (r, c) => $("." + c, r).value.trim();
     return { ...base,
       customer: { name: v.c_name.value, phone: v.c_phone.value, email: v.c_email.value, address: v.c_address.value },
       items: $$(".item", rows).map((r) => r.dataset.kind === "device"
-        ? (get(r, "model") || get(r, "imei") || get(r, "serial") || get(r, "price")) && { price: get(r, "price"), device: { model: get(r, "model"), serial: get(r, "serial"), imei: get(r, "imei"), tier: tierOf(r), battery: tierOf(r) === "used" ? get(r, "battery") : "", condition: get(r, "condition"), purchase_date: get(r, "bought") } }
+        ? (get(r, "model") || get(r, "imei") || get(r, "serial") || get(r, "price")) && { price: get(r, "price"), device: base.type === "invoice" ? { model: get(r, "model"), tier: tierOf(r) } : { model: get(r, "model"), serial: get(r, "serial"), imei: get(r, "imei"), tier: tierOf(r), battery: tierOf(r) === "used" ? get(r, "battery") : "", condition: get(r, "condition"), purchase_date: get(r, "bought") } }
         : (get(r, "name") || get(r, "price")) && { stock_id: $(".fromstock", r)?.value || "", description: get(r, "name"), qty: get(r, "qty"), price: get(r, "price") }).filter(Boolean) };
   }
   // The customer signed what was on screen, so any later change to it needs a new signature.
@@ -523,6 +538,19 @@ async function issuePage(arg, current) {
     if (n !== null) e.target.value = money(n, { ...f, symbol: "" });
   });
   form.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") e.preventDefault(); }); // never issue by accident
+  function fromStock(e) {
+    if (!e.target.matches(".fromstock")) return;
+    const s = f.stock.find((x) => x.id === +e.target.value), card = e.target.closest(".item"), put = (c, v) => { const el = $("." + c, card); if (el) el.value = v; };
+    if (!s) return;
+    if (s.kind === "device") {
+      put("model", [s.name, s.storage].filter(Boolean).join(", ")); put("imei", s.imei); put("serial", s.serial); put("condition", s.condition); put("battery", s.battery ?? "");
+      const tier = $(`input[value=${s.tier}]`, card); if (tier) tier.checked = true;
+      if (card.dataset.tier && card.dataset.tier !== s.tier) toast(`That one is ${s.tier_label.toLowerCase()}, but the invoice says ${card.dataset.tier === "new" ? "brand-new" : "used"}. Check before you issue.`);
+    } else put("name", s.name);
+    put("price", money(scaled(s.price, f.places), { ...f, symbol: "" }));
+    changed();
+  }
+  if ($("#handover")) $("#handover").addEventListener("change", fromStock);
   if (rows) {
     const add = (card) => {
       if (rows.children.length >= 100) return;
@@ -531,17 +559,7 @@ async function issuePage(arg, current) {
     };
     $("#addDevice").onclick = () => add(deviceCard());
     $("#addOther").onclick = () => add(otherCard());
-    rows.addEventListener("change", (e) => {
-      if (!e.target.matches(".fromstock")) return;
-      const s = f.stock.find((x) => x.id === +e.target.value), card = e.target.closest(".item"), put = (c, v) => { $("." + c, card).value = v; };
-      if (!s) return;
-      if (s.kind === "device") {
-        put("model", [s.name, s.storage].filter(Boolean).join(", ")); put("imei", s.imei); put("serial", s.serial); put("condition", s.condition); put("battery", s.battery ?? "");
-        $(`input[value=${s.tier}]`, card).checked = true;
-      } else put("name", s.name);
-      put("price", money(scaled(s.price, f.places), { ...f, symbol: "" }));
-      changed();
-    });
+    rows.addEventListener("change", fromStock);
     rows.addEventListener("click", (e) => {
       if (!e.target.closest(".x")) return;
       e.target.closest(".item").remove(); changed();
@@ -561,7 +579,7 @@ async function issuePage(arg, current) {
     e.target.disabled = false;
   };
   onSubmit(form, async () => {
-    const data = payload(), hasDevice = invoice ? invoice.devices_full.length > 0 : data.items.some((i) => i.device);
+    const data = payload(), hasDevice = invoice ? unnamed || soldDevices.length > 0 : data.items.some((i) => i.device);
     try { await api("documents/preview", data, true); } // catches mistakes before asking for confirmation
     catch (err) {
       const fresh = await api("form").catch(() => null); // the owner may have switched accounts while this form was open
