@@ -467,6 +467,7 @@ async function issuePage(arg, current) {
   function refresh() {
     const type = kind();
     $$("[data-for]", form).forEach((el) => { el.hidden = el.dataset.for !== type; });
+    $("#sign").hidden = type === "invoice"; // the customer signs when taking the phone, on the receipt
     $("button.primary", form).textContent = `Issue ${type}`;
     if (!invoice) $("h1", form).textContent = `New ${type}`;
     $$(".sold", rows || document.createElement("i")).forEach((el) => { el.hidden = type === "invoice"; });
@@ -506,7 +507,7 @@ async function issuePage(arg, current) {
   function payload() {
     const v = form.elements, base = { type: kind(), request_id: requestId, note: v.note.value,
       account: $("#into").hidden ? "" : v.account.value,
-      email_customer: !!v.email_customer?.checked, signature: pad.signed() ? pad.data() : "" };
+      email_customer: !!v.email_customer?.checked, signature: kind() === "receipt" && pad.signed() ? pad.data() : "" };
     if (base.type === "receipt") Object.assign(base, { method: v.method.value, reference: v.reference.value, amount_paid: v.amount_paid.value });
     else base.due_date = v.due_date.value;
     if (invoice) return { ...base, invoice_id: invoice.id, purchase_date: v.purchase_date?.value,
@@ -663,7 +664,7 @@ function drawDocument(d) {
   const c = d.customer_details, mine = me.role === "owner";
   const facts = [["Status", stateTag(d.state)], ["Customer", c.name], ["Phone", c.phone], ["Email", c.email],
     d.type === "receipt" && ["Paid by", d.method + (d.reference ? `, ${d.reference}` : "")], d.account && [d.type === "receipt" ? "Paid into" : "Pays into", d.account], d.has_balance && ["Balance due", d.balance],
-    d.type === "invoice" && ["Due", d.due], ["Issued by", `${d.staff} (${d.issuer_code})`], ["Issued", d.time], ["Verification code", d.iss_code], d.type !== "credit_note" && ["Customer signature", d.signed ? "Captured" : "Not captured"],
+    d.type === "invoice" && ["Due", d.due], ["Issued by", `${d.staff} (${d.issuer_code})`], ["Issued", d.time], ["Verification code", d.iss_code], (d.type === "receipt" || d.signed) && ["Customer signature", d.signed ? "Captured" : "Not captured"],
     d.reason && ["Reason", d.reason]].filter((r) => r && r[1]);
   const link = (x) => mine || !x.issuer_code || x.issuer_code === me.issuer_code ? html`<a href="#/doc/${x.id}">${x.number}</a>` : x.number;
   const pdf = `/api/documents/${d.id}/pdf`;

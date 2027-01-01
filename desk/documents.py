@@ -209,7 +209,7 @@ def build(con, data, user, preview=False):
 
     account = _account(settings, kind, method, str(data.get("account") or ""))
     has_device = any("device" in i for i in items)
-    signature = devices.parse_signature(data.get("signature"), Problem)
+    signature = devices.parse_signature(data.get("signature"), Problem) if kind == "receipt" else None
     if kind == "receipt" and has_device and settings["require_signature"] and not signature and not preview:
         raise Problem("The customer must sign before this receipt can be issued.")
 

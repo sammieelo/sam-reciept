@@ -221,7 +221,7 @@ def _terms(s, doc, x, y, w, columns, draw=True, size=6.9):
 
 def _signature(s, doc, image, x, y, w):
     """Signature line, with the captured signature on it when there is one. y is the line itself."""
-    if doc["type"] == "credit_note":
+    if doc["type"] != "receipt" and not image:  # only receipts are signed; some older invoices were too
         return
     if image:
         s.logo(image, x + 6, y - 38, w - 12, 36, "left")

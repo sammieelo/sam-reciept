@@ -485,6 +485,8 @@ class AppTest(unittest.TestCase):
         for signature in ("", png(False), "data:image/png;base64,AAAA", "nonsense"):
             self.assertEqual(self.ada.call("/api/documents", phone(signature=signature))[0], 400)
         self.assertEqual(self.ada.call("/api/documents", phone("invoice", signature=""))[0], 200)
+        status, inv = self.ada.call("/api/documents", phone("invoice"))  # one sent anyway is left out
+        self.assertEqual((status, inv["signed"]), (200, False))
         twin = phone()
         twin["items"] *= 2
         self.assertEqual(self.ada.call("/api/documents", twin)[0], 400)
